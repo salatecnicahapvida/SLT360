@@ -1333,7 +1333,7 @@ test('management view recalculates every indicator and analyst chart from the fi
  await page.locator('[data-view="worksManagement"]').filter({visible:true}).first().click();
 
  await expect(page.locator('[data-operational-search]')).toBeVisible();
- await expect(page.locator('[data-operational-filter-group]')).toHaveCount(6);
+ await expect(page.locator('[data-operational-filter-group]')).toHaveCount(7);
  await expect(page.locator('[data-operational-date-filter]')).toHaveCount(2);
 
  const kpiValue=label=>page.locator('.kpi-card').filter({has:page.getByText(label,{exact:true})}).locator('strong');
