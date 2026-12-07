@@ -818,6 +818,46 @@ test('service execution can be corrected without moving the SIC or changing its 
  expect(b.errors).toEqual([]);
 });
 
+test('operational service execution filter updates cards and KPIs with the other filters',async({page})=>{
+ const base={...structuredClone(payload.state.demands[0]),tipo:'SIC',coluna:'validadoObras'};
+ const validation=(status,details='')=>({
+  version:3,
+  amount:100,
+  serviceExecuted:status==='executed'?true:status==='not_executed'?false:null,
+  serviceExecutionStatus:status,
+  serviceExecutionDetails:details,
+  validatedAt:'2026-12-01T12:00:00.000Z',
+  validatedBy:'Obras',
+ });
+ const demands=[
+  {...structuredClone(base),id:'sic-service-executed',sicWorksValidation:validation('executed')},
+  {...structuredClone(base),id:'sic-service-not-executed',sicWorksValidation:validation('not_executed')},
+  {...structuredClone(base),id:'sic-service-partial',sicWorksValidation:validation('partially_executed','Parte do serviço executada.')},
+  {...structuredClone(base),id:'sic-service-uninformed',sicWorksValidation:null},
+  {...structuredClone(payload.state.demands[1]),id:'ordinary-demand',coluna:'validadoObras'},
+ ];
+ const b=await backend(page,'Admin',false,{demandRecords:demands});await login(page);
+ await page.getByRole('button',{name:'Abrir Obras'}).click();
+
+ const filter=page.locator('[data-operational-filter-group="serviceExecution"]');
+ const visibleCardIds=()=>page.locator('.operational-board-panel .demand-card:visible').evaluateAll(cards=>cards.map(card=>card.dataset.id).sort());
+ const totalKpi=page.locator('.kpi-card').filter({has:page.getByText('Total no Filtro',{exact:true})}).locator('strong');
+ await filter.locator('summary').click();
+ await filter.locator('[data-operational-filter="serviceExecution"][value="executed"]').check();
+ await expect(totalKpi).toHaveText('1');
+ expect(await visibleCardIds()).toEqual(['sic-service-executed']);
+
+ await filter.locator('[data-operational-filter="serviceExecution"][value="not_executed"]').check();
+ await expect(totalKpi).toHaveText('2');
+ expect(await visibleCardIds()).toEqual(['sic-service-executed','sic-service-not-executed']);
+ await expect(page.locator('.active-filter-banner')).toContainText('Executado, Não executado');
+
+ await page.locator('.filter-panel').getByRole('button',{name:'Limpar filtros',exact:true}).click();
+ await expect(totalKpi).toHaveText('5');
+ expect(await visibleCardIds()).toEqual(['ordinary-demand','sic-service-executed','sic-service-not-executed','sic-service-partial','sic-service-uninformed']);
+ expect(b.errors).toEqual([]);
+});
+
 test('SIC without a title does not put its description on the card',async({page})=>{
  const sic={...structuredClone(payload.state.demands[0]),id:'sic-without-title',titulo:'',observacao:'Descrição legada da SIC',sicMetadata:{lecomNumber:'TEST-2',descricaoSic:'Descrição legada da SIC'}};
  const b=await backend(page,'Admin',false,{demandRecords:[sic]});await login(page);
@@ -1293,7 +1333,7 @@ test('management view recalculates every indicator and analyst chart from the fi
  await page.locator('[data-view="worksManagement"]').filter({visible:true}).first().click();
 
  await expect(page.locator('[data-operational-search]')).toBeVisible();
- await expect(page.locator('[data-operational-filter-group]')).toHaveCount(6);
+ await expect(page.locator('[data-operational-filter-group]')).toHaveCount(7);
  await expect(page.locator('[data-operational-date-filter]')).toHaveCount(2);
 
  const kpiValue=label=>page.locator('.kpi-card').filter({has:page.getByText(label,{exact:true})}).locator('strong');

@@ -607,6 +607,7 @@ let operationalFilters = {
   status: [],
   validationGroup: false,
   engineeringMeeting: [],
+  serviceExecution: [],
   punctuality: [],
   dateFrom: "",
   dateTo: "",
@@ -5767,6 +5768,7 @@ function filteredDemands() {
     const selectedTypes = operationalFilterValues("type");
     const selectedStatuses = operationalFilterValues("status");
     const selectedEngineeringMeeting = operationalFilterValues("engineeringMeeting");
+    const selectedServiceExecutions = operationalFilterValues("serviceExecution");
     const selectedPunctualities = operationalFilterValues("punctuality");
     const plannedDelivery = dateOnly(demand.dataPrevistaEntrega);
     if (operationalFilters.dateFrom && (!plannedDelivery || plannedDelivery < operationalFilters.dateFrom)) return false;
@@ -5786,6 +5788,10 @@ function filteredDemands() {
     if (operationalFilters.validationGroup && !demandValidationColumnIds.includes(demand.coluna)) return false;
     if (selectedStatuses.length && !selectedStatuses.includes(demand.coluna)) return false;
     if (selectedEngineeringMeeting.length && !isEngineeringMeetingSic(demand)) return false;
+    if (selectedServiceExecutions.length) {
+      const serviceExecutionStatus = sicWorksServiceExecution(demand)?.status || "";
+      if (!selectedServiceExecutions.includes(serviceExecutionStatus)) return false;
+    }
     if (selectedPunctualities.length) {
       const punctuality =
         demand.coluna === "pausado" || !plannedDelivery
@@ -5949,6 +5955,11 @@ function renderOperationalFilters() {
         ${renderOperationalMultiFilter("engineeringMeeting", "Cobrado em reunião", [
           { value: "flagged", label: "Somente cobradas" },
         ], "Todas as SICs")}
+        ${renderOperationalMultiFilter("serviceExecution", "Execução do serviço", [
+          { value: "executed", label: "Executado" },
+          { value: "not_executed", label: "Não executado" },
+          { value: "partially_executed", label: "Parcialmente executado" },
+        ], "Todas")}
         ${renderOperationalMultiFilter("punctuality", "Prazo", [
           { value: "late", label: "Atrasadas" },
           { value: "onTime", label: "No prazo" },
@@ -6600,6 +6611,7 @@ function resetOperationalFilters() {
     status: [],
     validationGroup: false,
     engineeringMeeting: [],
+    serviceExecution: [],
     punctuality: [],
     dateFrom: "",
     dateTo: "",
@@ -6635,6 +6647,7 @@ function operationalActiveFilterText() {
   const types = operationalFilterValues("type");
   const statuses = operationalFilterValues("status");
   const engineeringMeeting = operationalFilterValues("engineeringMeeting");
+  const serviceExecutions = operationalFilterValues("serviceExecution");
   const punctualities = operationalFilterValues("punctuality");
   if (sprints.length) active.push(sprints.map((id) => sprintById(id)?.nome || "sprint selecionada").join(", "));
   if (analysts.length) active.push(`analistas ${analysts.map((analyst) => analyst === unassignedAnalystFilterValue ? "Sem analista" : analyst).join(", ")}`);
@@ -6642,6 +6655,9 @@ function operationalActiveFilterText() {
   if (operationalFilters.validationGroup) active.push("validação Obras e Diretoria");
   if (statuses.length) active.push(statuses.map((status) => columnById(status)?.label || status).join(", "));
   if (engineeringMeeting.length) active.push("SICs cobradas em reunião");
+  if (serviceExecutions.length) {
+    active.push(serviceExecutions.map((status) => sicServiceExecutionLabel(status)).join(", "));
+  }
   if (punctualities.length) active.push(punctualities.map((value) => value === "late" ? "atrasadas" : value === "noDeadline" ? "sem prazo" : "no prazo").join(", "));
   if (operationalFilters.dateFrom || operationalFilters.dateTo) {
     const from = operationalFilters.dateFrom ? dateText(operationalFilters.dateFrom) : "início";
