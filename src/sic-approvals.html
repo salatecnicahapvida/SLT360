@@ -1655,13 +1655,14 @@ async function postponeCardToNextWeek(obraId){
   const obra=state.obras.find(o=>o.id===obraId);
   const source=state.weeks.find(w=>w.id===state.selectedWeekId);
   if(!obra||!source) return;
-  const moving=(obra.sics||[]).filter(s=>s.weekId===source.id);
-  if(!moving.length){ showToast('Este card não possui SIC/Revisão nesta semana.','err'); return; }
-  const decided=moving.filter(s=>s.status!=='pendente');
-  if(decided.length){
-    showToast('O adiamento só é permitido enquanto todas as SICs/Revisões do card estiverem pendentes.','err');
+  const sourceSics=(obra.sics||[]).filter(s=>s.weekId===source.id);
+  if(!sourceSics.length){ showToast('Este card não possui SIC/Revisão nesta semana.','err'); return; }
+  const moving=sourceSics.filter(s=>s.status==='pendente'||s.status==='reprovado');
+  if(!moving.length){
+    showToast('Este card não possui SIC/Revisão pendente ou não aprovada para adiar.','err');
     return;
   }
+  const stayingApproved=sourceSics.filter(s=>s.status==='aprovado');
   const targetResult=await resolveNextWeekForPostpone(source);
   if(!targetResult) return;
   const {week:target,created}=targetResult;
@@ -1674,15 +1675,17 @@ async function postponeCardToNextWeek(obraId){
     showToast('Já existe SIC/Revisão equivalente desta obra na próxima semana. Revise antes de adiar.','err');
     return;
   }
-  const okConfirm=window.confirm(`Adiar este card de ${source.label} para ${target.label}?\n\n${obra.descricao}\n${moving.length} SIC(s)/Revisão(ões) · ${fmtBRL(total)}\n\nO card, os KPIs e o histórico deixarão de considerar ${source.label} e passarão a considerar ${target.label}.`);
+  const approvedNote=stayingApproved.length?`\n\n${stayingApproved.length} SIC(s)/Revisão(ões) já aprovada(s) permanecerão em ${source.label}.`:'';
+  const okConfirm=window.confirm(`Adiar ${moving.length===sourceSics.length?'este card':`${moving.length} SIC(s)/Revisão(ões) deste card`} de ${source.label} para ${target.label}?\n\n${obra.descricao}\n${moving.length} SIC(s)/Revisão(ões) · ${fmtBRL(total)}${approvedNote}\n\nAs SICs adiadas voltarão como pendentes na nova semana.`);
   if(!okConfirm){ if(created) state.weeks=state.weeks.filter(w=>w.id!==target.id); return; }
 
   const oldLastWeekId=obra.lastWeekId;
   const oldExcluded=[...(obra.excludedWeekIds||[])];
+  const oldSicState=moving.map(s=>({id:s.id,weekId:s.weekId,status:s.status,statusUpdatedAt:s.statusUpdatedAt}));
   const sourceSnap=snapshotForObraWeek(obra,source.id);
   const existingTargetSnap=snapshotForObraWeek(obra,target.id);
   const now=new Date().toISOString();
-  moving.forEach(s=>{ s.weekId=target.id; s.statusUpdatedAt=now; });
+  moving.forEach(s=>{ s.weekId=target.id; s.status='pendente'; s.statusUpdatedAt=now; });
   obra.excludedWeekIds=(obra.excludedWeekIds||[]).filter(id=>String(id)!==String(target.id));
   obra.lastWeekId=target.id;
   if(!existingTargetSnap){
@@ -1693,7 +1696,10 @@ async function postponeCardToNextWeek(obraId){
   addHistoryEvent(obra,'card_postponed',`Card adiado de ${source.label} para ${target.label}: ${moving.length} SIC(s)/Revisão(ões), total ${fmtBRL(total)}.`,{weekId:target.id,weekLabel:target.label,sourceWeekId:source.id,sourceWeekLabel:source.label,targetWeekId:target.id,movedSicIds:moving.map(s=>s.id),amount:total});
   const ok=await persistAll(state.obras,state.weeks,state.snapshots);
   if(!ok){
-    moving.forEach(s=>{ s.weekId=source.id; });
+    moving.forEach(s=>{
+      const previous=oldSicState.find(item=>item.id===s.id);
+      if(previous){ s.weekId=previous.weekId; s.status=previous.status; s.statusUpdatedAt=previous.statusUpdatedAt; }
+    });
     obra.lastWeekId=oldLastWeekId; obra.excludedWeekIds=oldExcluded;
     if(!existingTargetSnap) state.snapshots=state.snapshots.filter(s=>!(s.obraId===obra.id&&s.weekId===target.id));
     if(created) state.weeks=state.weeks.filter(w=>w.id!==target.id);
@@ -1718,8 +1724,8 @@ async function postponeSingleSicToNextWeek(obraId,sicId){
     showToast('Esta SIC/Revisão não pertence mais à semana selecionada. Atualize a página e tente novamente.','err');
     return;
   }
-  if(sic.status!=='pendente'){
-    showToast('Somente uma SIC/Revisão pendente pode ser adiada. Desfaça a decisão antes de movê-la.','err');
+  if(!['pendente','reprovado'].includes(sic.status)){
+    showToast('Somente uma SIC/Revisão pendente ou não aprovada pode ser adiada.','err');
     return;
   }
 
@@ -1755,6 +1761,7 @@ async function postponeSingleSicToNextWeek(obraId,sicId){
   const existingTargetSnap=snapshotForObraWeek(obra,target.id);
   const now=new Date().toISOString();
   sic.weekId=target.id;
+  sic.status='pendente';
   sic.statusUpdatedAt=now;
   obra.excludedWeekIds=(obra.excludedWeekIds||[]).filter(id=>String(id)!==String(target.id));
   const remainingWeeks=(obra.sics||[])
@@ -2332,7 +2339,7 @@ function renderSicItem(o, s){
       <div class="sic-value-wrap">
         <span class="sic-valor">${fmtBRL(s.valor)}</span>
         <button class="sic-edit-btn" data-sicvalueedit data-obraid="${esc(o.id)}" data-sicid="${esc(s.id)}">✎ Editar valor</button>
-        ${state.selectedWeekId!=='all' && s.status==='pendente' ? `<button class="sic-postpone-btn" data-sicpostpone data-obraid="${esc(o.id)}" data-sicid="${esc(s.id)}" title="Adiar somente esta SIC/Revisão para a próxima semana">⏭ Adiar esta SIC</button>` : ''}
+        ${state.selectedWeekId!=='all' && ['pendente','reprovado'].includes(s.status) ? `<button class="sic-postpone-btn" data-sicpostpone data-obraid="${esc(o.id)}" data-sicid="${esc(s.id)}" title="Adiar somente esta SIC/Revisão para a próxima semana">⏭ Adiar esta SIC</button>` : ''}
         <button class="sic-delete-btn" data-sicdelete data-obraid="${esc(o.id)}" data-sicid="${esc(s.id)}">🗑 Excluir SIC</button>
       </div>`;
   return `

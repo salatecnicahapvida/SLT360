@@ -300,6 +300,7 @@ test('creates the current approval week while postponing when no usable week exi
  const shared={payload:{obras:structuredClone(payload.state.sicApprovalWorks),weeks:[{id:'w-previous',label:'Semana anterior',start:'2026-11-30',end:'2026-12-04',status:'closed'}],snapshots:[],notificationReads:{}},revision:1};
  shared.payload.obras[0].lastWeekId='w-previous';
  shared.payload.obras[0].sics[0].weekId='w-previous';
+ shared.payload.obras[0].sics[0].status='reprovado';
  const b=await backend(page,'Admin',false,{sicApprovalStore:shared});await login(page);
  await page.getByRole('button',{name:'Abrir Obras'}).click();
  await page.locator('[data-view="sicApprovals"]').filter({visible:true}).first().click();
@@ -321,6 +322,7 @@ test('creates the current approval week while postponing when no usable week exi
  const created=shared.payload.weeks.find(week=>week.label==='Semana 17');
  expect(created).toMatchObject({start:'2026-12-07',end:'2026-12-11',status:'open',placeholder:false,createdByPostpone:true});
  expect(shared.payload.obras[0].sics[0].weekId).toBe(created.id);
+ expect(shared.payload.obras[0].sics[0].status).toBe('pendente');
  expect(b.errors).toEqual([]);
 });
 
