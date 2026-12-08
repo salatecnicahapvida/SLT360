@@ -462,6 +462,9 @@
   .preview-box { background: var(--azul-suave); border-radius: 8px; padding: 12px 14px; font-size: 12.5px; color: var(--azul); margin-top: 4px; }
   .preview-box.err { background: #fde0dd; color: #8a1c1c; }
   .preview-box.warn { background:#fff4d6; color:#7d5700; }
+  .postpone-week-summary { margin-bottom:16px; line-height:1.55; }
+  .postpone-week-error { display:none; margin-top:10px; }
+  .postpone-week-error.show { display:block; }
   .preview-mini-alerts { margin-top:7px; font-size:11px; line-height:1.45; }
   .modal-foot { padding: 16px 22px; border-top: 1px solid var(--cinza-borda); display: flex; justify-content: flex-end; gap: 10px; }
 
@@ -724,6 +727,33 @@
     <div class="modal-foot">
       <button class="btn-clear" id="btnCancelAddCurrent">Cancelar</button>
       <button class="btn-primary" id="btnConfirmAddCurrent" disabled>Acrescentar à semana</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal — criar a semana necessária para um adiamento -->
+<div class="modal-overlay" id="postponeWeekOverlay" role="dialog" aria-modal="true" aria-labelledby="postponeWeekTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="postponeWeekTitle">Criar semana para o adiamento</h3>
+      <button class="modal-close" id="btnClosePostponeWeek" aria-label="Fechar">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="preview-box postpone-week-summary" id="postponeWeekSummary"></div>
+      <div class="field">
+        <label for="postponeWeekLabel">Rótulo da nova semana</label>
+        <input type="text" id="postponeWeekLabel" placeholder="Ex: Semana 17">
+      </div>
+      <div class="row-2">
+        <div class="field"><label for="postponeWeekStart">Início</label><input type="date" id="postponeWeekStart"></div>
+        <div class="field"><label for="postponeWeekEnd">Fim</label><input type="date" id="postponeWeekEnd"></div>
+      </div>
+      <div class="preview-box warn">A semana e o adiamento serão salvos juntos na base compartilhada. Se a data inicial já chegou, a semana será criada como ativa; uma semana futura ficará provisória até começar.</div>
+      <div class="preview-box err postpone-week-error" id="postponeWeekError" role="alert"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-clear" id="btnCancelPostponeWeek">Cancelar</button>
+      <button class="btn-primary" id="btnConfirmPostponeWeek">Criar semana e continuar</button>
     </div>
   </div>
 </div>
@@ -1498,40 +1528,128 @@ function nextWeekLabel(){
   const nums=(state.weeks||[]).map(w=>{const m=String(w.label||'').match(/semana\s*(\d+)/i);return m?Number(m[1]):0;});
   return `Semana ${Math.max(0,...nums)+1}`;
 }
-function nextMondayFridayAfter(endDate){
-  const d=new Date(String(endDate||'')+'T12:00:00');
-  if(Number.isNaN(d.getTime())) return {start:'',end:''};
+function localISODate(value=new Date()){
+  if(typeof value==='string') return value.slice(0,10);
+  const d=value instanceof Date?value:new Date(value);
+  if(Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function dateAtNoon(iso){
+  const d=new Date(`${String(iso||'').slice(0,10)}T12:00:00`);
+  return Number.isNaN(d.getTime())?null:d;
+}
+function mondayFridayFor(iso){
+  const d=dateAtNoon(iso);
+  if(!d) return {start:'',end:''};
+  const day=d.getDay();
+  d.setDate(d.getDate()-(day===0?6:day-1));
+  const start=localISODate(d);
+  const friday=new Date(d); friday.setDate(friday.getDate()+4);
+  return {start,end:localISODate(friday)};
+}
+function nextMondayFridayAfter(iso){
+  const d=dateAtNoon(iso);
+  if(!d) return {start:'',end:''};
   d.setDate(d.getDate()+1);
   while(d.getDay()!==1) d.setDate(d.getDate()+1);
-  const start=d.toISOString().slice(0,10);
-  const f=new Date(d); f.setDate(f.getDate()+4);
-  return {start,end:f.toISOString().slice(0,10)};
+  const start=localISODate(d);
+  const friday=new Date(d); friday.setDate(friday.getDate()+4);
+  return {start,end:localISODate(friday)};
+}
+function runtimeWeekStatus(week,today=localISODate()){
+  const explicit=String(week?.status||'').toLowerCase();
+  let status=['open','provisional','closed'].includes(explicit)?explicit:(week?.placeholder?'provisional':'open');
+  const start=String(week?.start||'').slice(0,10);
+  const end=String(week?.end||'').slice(0,10);
+  if(end&&end<today) return 'closed';
+  if(status==='provisional'&&start&&start<=today) return 'open';
+  return status;
 }
 function nextChronologicalWeek(currentWeek){
   if(!currentWeek) return null;
+  const today=localISODate();
   return [...(state.weeks||[])]
     .filter(w=>w.id!==currentWeek.id && String(w.start||'')>String(currentWeek.start||''))
+    .filter(w=>runtimeWeekStatus(w,today)!=='closed' && String(w.end||w.start||'')>=today)
     .sort((a,b)=>String(a.start||'').localeCompare(String(b.start||'')))[0] || null;
 }
-function ensureNextWeekForPostpone(currentWeek){
-  let target=nextChronologicalWeek(currentWeek);
+function suggestedPostponeDates(currentWeek,today=localISODate()){
+  const current=mondayFridayFor(today);
+  if(current.start&&today<=current.end&&String(currentWeek?.end||'')<current.start) return current;
+  const base=String(currentWeek?.end||'')>today?String(currentWeek.end):today;
+  return nextMondayFridayAfter(base);
+}
+function formatShortDate(iso){
+  const [year,month,day]=String(iso||'').split('-');
+  return year&&month&&day?`${day}/${month}/${year}`:'';
+}
+
+let postponeWeekRequest=null;
+function closePostponeWeekModal(result=null){
+  document.getElementById('postponeWeekOverlay').classList.remove('show');
+  const request=postponeWeekRequest;
+  postponeWeekRequest=null;
+  if(request) request.resolve(result);
+}
+function showPostponeWeekError(message){
+  const el=document.getElementById('postponeWeekError');
+  el.textContent=message;
+  el.classList.toggle('show',!!message);
+}
+function requestPostponeWeekCreation(currentWeek){
+  const dates=suggestedPostponeDates(currentWeek);
+  document.getElementById('postponeWeekLabel').value=nextWeekLabel();
+  document.getElementById('postponeWeekStart').value=dates.start;
+  document.getElementById('postponeWeekEnd').value=dates.end;
+  document.getElementById('postponeWeekSummary').innerHTML=`Não há uma semana vigente ou futura disponível após <strong>${esc(currentWeek.label)}</strong>. Confira a sugestão de <strong>${formatShortDate(dates.start)} a ${formatShortDate(dates.end)}</strong> ou ajuste as datas antes de continuar.`;
+  showPostponeWeekError('');
+  document.getElementById('postponeWeekOverlay').classList.add('show');
+  setTimeout(()=>document.getElementById('postponeWeekLabel').focus(),0);
+  return new Promise(resolve=>{ postponeWeekRequest={source:currentWeek,resolve}; });
+}
+async function resolveNextWeekForPostpone(currentWeek){
+  const target=nextChronologicalWeek(currentWeek);
   if(target) return {week:target,created:false};
-  const dates=nextMondayFridayAfter(currentWeek.end);
+  return requestPostponeWeekCreation(currentWeek);
+}
+document.getElementById('btnClosePostponeWeek').addEventListener('click',()=>closePostponeWeekModal());
+document.getElementById('btnCancelPostponeWeek').addEventListener('click',()=>closePostponeWeekModal());
+document.getElementById('postponeWeekOverlay').addEventListener('click',event=>{
+  if(event.target===event.currentTarget) closePostponeWeekModal();
+});
+document.getElementById('btnConfirmPostponeWeek').addEventListener('click',()=>{
+  if(!postponeWeekRequest) return;
+  const source=postponeWeekRequest.source;
+  const label=document.getElementById('postponeWeekLabel').value.trim();
+  const start=document.getElementById('postponeWeekStart').value;
+  const end=document.getElementById('postponeWeekEnd').value;
+  const today=localISODate();
+  if(!label||!start||!end){ showPostponeWeekError('Preencha o rótulo e as duas datas da nova semana.'); return; }
+  if(end<start){ showPostponeWeekError('A data final deve ser igual ou posterior à data inicial.'); return; }
+  if(end<today){ showPostponeWeekError('A nova semana deve estar vigente ou em uma data futura.'); return; }
+  if(start<=String(source?.end||source?.start||'')){
+    showPostponeWeekError(`A nova semana deve começar depois do período de ${source.label}.`);
+    return;
+  }
+  const overlap=(state.weeks||[]).find(week=>week.id!==source.id && start<=String(week.end||week.start||'') && end>=String(week.start||''));
+  if(overlap){
+    showPostponeWeekError(`As datas informadas se sobrepõem a ${overlap.label}. Selecione outro período.`);
+    return;
+  }
+  const status=start<=today?'open':'provisional';
   const now=new Date().toISOString();
-  target={
+  const target={
     id:`w-postponed-${Date.now()}`,
-    label:nextWeekLabel(),
-    start:dates.start,
-    end:dates.end,
+    label,start,end,
     importedAt:now,
     fingerprint:null,
-    placeholder:true,
+    placeholder:status==='provisional',
     createdByPostpone:true,
-    status:'provisional'
+    status
   };
   state.weeks.push(target);
-  return {week:target,created:true};
-}
+  closePostponeWeekModal({week:target,created:true});
+});
 async function postponeCardToNextWeek(obraId){
   if(state.selectedWeekId==='all'){ showToast('Selecione uma semana específica para adiar o card.','err'); return; }
   const obra=state.obras.find(o=>o.id===obraId);
@@ -1544,7 +1662,9 @@ async function postponeCardToNextWeek(obraId){
     showToast('O adiamento só é permitido enquanto todas as SICs/Revisões do card estiverem pendentes.','err');
     return;
   }
-  const {week:target,created}=ensureNextWeekForPostpone(source);
+  const targetResult=await resolveNextWeekForPostpone(source);
+  if(!targetResult) return;
+  const {week:target,created}=targetResult;
   const total=round2(moving.reduce((sum,s)=>sum+(Number(s.valor)||0),0));
   const targetExisting=(obra.sics||[]).filter(s=>s.weekId===target.id);
   const targetKeys=new Set(targetExisting.map(s=>normalizedLecomKey(s.lecom)||s.fingerprint||sicFingerprint(s)));
@@ -1603,7 +1723,9 @@ async function postponeSingleSicToNextWeek(obraId,sicId){
     return;
   }
 
-  const {week:target,created}=ensureNextWeekForPostpone(source);
+  const targetResult=await resolveNextWeekForPostpone(source);
+  if(!targetResult) return;
+  const {week:target,created}=targetResult;
   const identity=normalizedLecomKey(sic.lecom)||sic.fingerprint||sicFingerprint(sic);
   const duplicate=(obra.sics||[]).some(other=>other.id!==sic.id && String(other.weekId)===String(target.id) && (normalizedLecomKey(other.lecom)||other.fingerprint||sicFingerprint(other))===identity);
   if(duplicate){
