@@ -287,6 +287,43 @@ test('postpones only one pending SIC while keeping the other SICs in the origina
  expect(b.errors).toEqual([]);
 });
 
+test('creates the current approval week while postponing when no usable week exists',async({page})=>{
+ await page.addInitScript(()=>{
+  const RealDate=Date;
+  const fixed=new RealDate('2026-12-08T15:00:00-03:00').getTime();
+  class FixedDate extends RealDate{
+   constructor(...args){super(...(args.length?args:[fixed]));}
+   static now(){return fixed;}
+  }
+  globalThis.Date=FixedDate;
+ });
+ const shared={payload:{obras:structuredClone(payload.state.sicApprovalWorks),weeks:[{id:'w-previous',label:'Semana anterior',start:'2026-11-30',end:'2026-12-04',status:'closed'}],snapshots:[],notificationReads:{}},revision:1};
+ shared.payload.obras[0].lastWeekId='w-previous';
+ shared.payload.obras[0].sics[0].weekId='w-previous';
+ const b=await backend(page,'Admin',false,{sicApprovalStore:shared});await login(page);
+ await page.getByRole('button',{name:'Abrir Obras'}).click();
+ await page.locator('[data-view="sicApprovals"]').filter({visible:true}).first().click();
+ const frame=page.frameLocator('iframe.sic-approvals-frame');
+ await frame.locator('#weekSelect').selectOption('w-previous');
+ await frame.locator('[data-card-postpone="approval-test"]').click();
+
+ await expect(frame.locator('#postponeWeekOverlay')).toHaveClass(/show/);
+ await expect(frame.locator('#postponeWeekSummary')).toContainText('07/12/2026 a 11/12/2026');
+ await expect(frame.locator('#postponeWeekStart')).toHaveValue('2026-12-07');
+ await expect(frame.locator('#postponeWeekEnd')).toHaveValue('2026-12-11');
+ await frame.locator('#postponeWeekLabel').fill('Semana 17');
+ let confirmation='';
+ page.once('dialog',dialog=>{confirmation=dialog.message();dialog.accept();});
+ await frame.locator('#btnConfirmPostponeWeek').click();
+
+ await expect(frame.locator('#toast')).toContainText('Card adiado para Semana 17');
+ expect(confirmation).toContain('Semana anterior para Semana 17');
+ const created=shared.payload.weeks.find(week=>week.label==='Semana 17');
+ expect(created).toMatchObject({start:'2026-12-07',end:'2026-12-11',status:'open',placeholder:false,createdByPostpone:true});
+ expect(shared.payload.obras[0].sics[0].weekId).toBe(created.id);
+ expect(b.errors).toEqual([]);
+});
+
 test('Aprovação de SICs shares Supabase state across signed-in users and rejects stale edits',async({browser,page})=>{
  const shared={payload:{obras:structuredClone(payload.state.sicApprovalWorks),weeks:structuredClone(payload.state.sicApprovalWeeks),snapshots:[],notificationReads:{}},revision:1};
  await backend(page,'Admin',false,{sicApprovalStore:shared});await login(page);
