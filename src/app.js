@@ -593,6 +593,9 @@ let viewNavigationRequest = 0;
 let selectedWorkId = state.works[0]?.id || "";
 let searchTerm = "";
 let operationalViewMode = "kanban";
+let evModalExpanded = false;
+let evModalManualSize = null;
+let evModalResizeObserver = null;
 let demandPointerDragState = null;
 let demandDragSuppressClickUntil = 0;
 let pendingDemandCompletion = null;
@@ -9195,6 +9198,68 @@ function applyDefaultEVZeroLineVisibility(form) {
   }
 }
 
+function clampEVModalSize(size = {}) {
+  const availableWidth = Math.max(window.innerWidth - 48, 320);
+  const availableHeight = Math.max(window.innerHeight - 48, 360);
+  return {
+    width: Math.min(Math.max(Number(size.width || 0), Math.min(760, availableWidth)), availableWidth),
+    height: Math.min(Math.max(Number(size.height || 0), Math.min(520, availableHeight)), availableHeight),
+  };
+}
+
+function updateEVModalSizeButton(card) {
+  const button = card?.querySelector('[data-action="toggle-ev-modal-size"]');
+  if (!button) return;
+  const expanded = card.classList.contains("is-expanded");
+  button.setAttribute("aria-pressed", expanded ? "true" : "false");
+  button.setAttribute("aria-label", expanded ? "Restaurar tamanho do EV" : "Expandir painel do EV");
+  button.title = expanded ? "Voltar ao tamanho ajustável" : "Ampliar o EV para ocupar a tela";
+  const icon = button.querySelector("[data-ev-modal-size-icon]");
+  const label = button.querySelector("[data-ev-modal-size-label]");
+  if (icon) icon.textContent = expanded ? "↙" : "⛶";
+  if (label) label.textContent = expanded ? "Restaurar" : "Expandir";
+}
+
+function mountEVModalSizing(card) {
+  if (!card) return;
+  evModalResizeObserver?.disconnect();
+  if (!evModalExpanded && evModalManualSize) {
+    const size = clampEVModalSize(evModalManualSize);
+    card.style.width = `${size.width}px`;
+    card.style.height = `${size.height}px`;
+  }
+  updateEVModalSizeButton(card);
+  if (typeof ResizeObserver !== "function") return;
+  evModalResizeObserver = new ResizeObserver(() => {
+    if (!card.isConnected || card.classList.contains("is-expanded")) return;
+    const bounds = card.getBoundingClientRect();
+    if (bounds.width > 0 && bounds.height > 0) {
+      evModalManualSize = { width: bounds.width, height: bounds.height };
+    }
+  });
+  evModalResizeObserver.observe(card);
+}
+
+function toggleEVModalSize(button) {
+  const card = button?.closest(".ev-modal-card");
+  if (!card) return;
+  const expanding = !card.classList.contains("is-expanded");
+  if (expanding) {
+    const bounds = card.getBoundingClientRect();
+    evModalManualSize = { width: bounds.width, height: bounds.height };
+    card.style.removeProperty("width");
+    card.style.removeProperty("height");
+  } else {
+    const size = clampEVModalSize(evModalManualSize || {});
+    card.style.width = `${size.width}px`;
+    card.style.height = `${size.height}px`;
+  }
+  evModalExpanded = expanding;
+  card.classList.toggle("is-expanded", expanding);
+  card.closest(".ev-modal-backdrop")?.classList.toggle("is-expanded", expanding);
+  updateEVModalSizeButton(card);
+}
+
 function openEVModal(workId, { completionDemandId = "" } = {}) {
   let work = workById(workId);
   const historicalPrefix = "historical-budget-";
@@ -9208,8 +9273,8 @@ function openEVModal(workId, { completionDemandId = "" } = {}) {
   const areaConstruida = Number(work.areaConstruida || 0) || 0;
   const sicShare = kpis.totalWithRisk > 0 ? (kpis.totalSics / kpis.totalWithRisk) * 100 : null;
   modalRoot.innerHTML = globalThis.SLT_CLOUD.cleanHTML(`
-    <div class="modal-backdrop" data-action="close-modal">
-      <article class="modal-card ev-modal-card" aria-labelledby="evModalTitle">
+    <div class="modal-backdrop ev-modal-backdrop ${evModalExpanded ? "is-expanded" : ""}" data-action="close-modal">
+      <article class="modal-card ev-modal-card ${evModalExpanded ? "is-expanded" : ""}" aria-labelledby="evModalTitle">
         <header class="ev-modal-header">
           <div class="ev-modal-title-block">
             <span class="eyebrow">Estudo de Viabilidade</span>
@@ -9231,6 +9296,7 @@ function openEVModal(workId, { completionDemandId = "" } = {}) {
           <div class="ev-modal-status">
             <span class="tag">REV${String(work.ev.versaoAtual).padStart(2, "0")}</span>
             <span class="status-pill" data-status="${effectiveEVStatus(work)}">${effectiveEVStatus(work)}</span>
+            <button class="secondary-action compact-action ev-modal-size-toggle" type="button" data-action="toggle-ev-modal-size" aria-label="${evModalExpanded ? "Restaurar tamanho do EV" : "Expandir painel do EV"}" aria-pressed="${evModalExpanded ? "true" : "false"}" title="${evModalExpanded ? "Voltar ao tamanho ajustável" : "Ampliar o EV para ocupar a tela"}"><span aria-hidden="true" data-ev-modal-size-icon>${evModalExpanded ? "↙" : "⛶"}</span><span data-ev-modal-size-label>${evModalExpanded ? "Restaurar" : "Expandir"}</span></button>
             <button class="icon-button" type="button" aria-label="Fechar" data-action="close-modal">×</button>
           </div>
         </header>
@@ -9251,6 +9317,7 @@ function openEVModal(workId, { completionDemandId = "" } = {}) {
   const evForm = modalRoot.querySelector("#evForm");
   applyDefaultEVZeroLineVisibility(evForm);
   updateEVContractSummary(evForm);
+  mountEVModalSizing(modalRoot.querySelector(".ev-modal-card"));
 }
 
 function miniMetric(label, value, modifier = "") {
@@ -18192,6 +18259,8 @@ function nativeValidationMessage(field) {
 }
 
 function closeModal() {
+  evModalResizeObserver?.disconnect();
+  evModalResizeObserver = null;
   modalRoot.innerHTML = globalThis.SLT_CLOUD.cleanHTML("");
 }
 
@@ -21627,6 +21696,10 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "open-config-catalog") {
     openConfigurationCatalogModal(actionButton.dataset.catalogType, actionButton.dataset.catalogId || "");
+    return;
+  }
+  if (action === "toggle-ev-modal-size") {
+    toggleEVModalSize(actionButton);
     return;
   }
   if (action === "open-ev-modal") openEVModal(actionButton.dataset.id);
