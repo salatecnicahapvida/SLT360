@@ -8756,8 +8756,45 @@ button.alert-item {
 }
 
 .ev-modal-card {
+  position: relative;
   width: min(1180px, 100%);
+  height: min(880px, calc(100vh - 28px));
+  min-width: min(760px, calc(100vw - 48px));
+  min-height: min(520px, calc(100vh - 48px));
+  max-width: calc(100vw - 28px);
   max-height: min(880px, calc(100vh - 28px));
+  resize: both;
+}
+
+.ev-modal-card::after {
+  content: "↘";
+  position: absolute;
+  right: 4px;
+  bottom: 1px;
+  z-index: 5;
+  color: var(--blue);
+  font-size: 0.85rem;
+  font-weight: 900;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.ev-modal-backdrop.is-expanded {
+  padding: 6px;
+}
+
+.ev-modal-card.is-expanded {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  resize: none;
+}
+
+.ev-modal-card.is-expanded::after {
+  display: none;
 }
 
 .work-modal-card {
@@ -9868,9 +9905,24 @@ button.analyst-chip {
   gap: 8px;
 }
 
+.ev-modal-size-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
+.ev-modal-size-toggle [data-ev-modal-size-icon] {
+  font-size: 1rem;
+  line-height: 1;
+}
+
 .ev-modal-body {
   display: grid;
   gap: 16px;
+  min-height: 0;
 }
 
 .ev-summary-grid {
@@ -10100,6 +10152,11 @@ button.analyst-chip {
 
 .ev-editor-table table {
   min-width: 1260px;
+}
+
+.ev-modal-card.is-expanded .ev-editor-table table {
+  width: 100%;
+  min-width: 1120px;
 }
 
 .ev-section-row td {
@@ -14459,6 +14516,25 @@ button.analyst-chip {
 
 
 @media (max-width: 900px) {
+  .ev-modal-card {
+    width: 100% !important;
+    height: calc(100vh - 16px) !important;
+    min-width: 0;
+    min-height: 0;
+    max-width: none;
+    max-height: none;
+    resize: none;
+  }
+
+  .ev-modal-backdrop {
+    padding: 8px;
+  }
+
+  .ev-modal-card::after,
+  .ev-modal-size-toggle {
+    display: none;
+  }
+
   .ev-modal-header {
     grid-template-columns: 1fr;
   }

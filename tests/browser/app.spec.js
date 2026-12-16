@@ -2459,6 +2459,38 @@ test('portfolio rows expose EV and work-detail actions',async({page})=>{
  expect(b.errors).toEqual([]);
 });
 
+test('EV modal expands to the viewport and restores its adjustable size',async({page})=>{
+ const b=await backend(page);await login(page);
+ await page.getByRole('button',{name:'Abrir Obras'}).click();
+ await page.locator('[data-view="portfolio"]').filter({visible:true}).first().click();
+ await page.locator('.portfolio-works-table tbody tr').filter({hasText:/Obra de Teste/i}).getByRole('button',{name:'Abrir EV',exact:true}).click();
+
+ const card=page.locator('.ev-modal-card');
+ const expand=card.getByRole('button',{name:'Expandir painel do EV',exact:true});
+ await expect(expand).toBeVisible();
+ await expect(card).not.toHaveClass(/is-expanded/);
+ expect(await card.evaluate(node=>getComputedStyle(node).resize)).toBe('both');
+ const normal=await card.boundingBox();
+
+ await expand.click();
+ await expect(card).toHaveClass(/is-expanded/);
+ const restore=card.getByRole('button',{name:'Restaurar tamanho do EV',exact:true});
+ await expect(restore).toBeVisible();
+ await expect(restore).toHaveAttribute('aria-pressed','true');
+ const expanded=await card.boundingBox();
+ expect(expanded.width).toBeGreaterThan(normal.width+100);
+ expect(expanded.height).toBeGreaterThan(normal.height+50);
+ expect(await card.evaluate(node=>getComputedStyle(node).resize)).toBe('none');
+
+ await restore.click();
+ await expect(card).not.toHaveClass(/is-expanded/);
+ await expect(card.getByRole('button',{name:'Expandir painel do EV',exact:true})).toHaveAttribute('aria-pressed','false');
+ const restored=await card.boundingBox();
+ expect(Math.abs(restored.width-normal.width)).toBeLessThan(3);
+ expect(Math.abs(restored.height-normal.height)).toBeLessThan(3);
+ expect(b.errors).toEqual([]);
+});
+
 test('EV contract matrix groups Obras, contracts other lines and SICs individually, and excludes risk',async({page})=>{
  const work=structuredClone(payload.state.works[0]);
  work.id='contract-matrix-work';
