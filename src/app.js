@@ -14406,9 +14406,11 @@ function renderSics() {
 
   return `
     ${renderWorksToolbar("sics", "Estudo de SIC's", `${active.title} · ${active.subtitle}`)}
-    ${renderSicViewTabs()}
-    ${renderSicFilterBar(data)}
-    ${renderSicView(data)}
+    <div class="sic-studio" data-sic-view="${active.id}">
+      ${renderSicViewTabs()}
+      ${renderSicFilterBar(data)}
+      ${renderSicView(data)}
+    </div>
   `;
 }
 
@@ -14453,7 +14455,7 @@ function renderSicViewTabs() {
       ${sicViewMeta()
         .map(
           (view) => `
-            <button class="${sicViewMode === view.id ? "is-active" : ""}" type="button" data-action="set-sic-view" data-view-mode="${view.id}">
+            <button class="${sicViewMode === view.id ? "is-active" : ""}" type="button" aria-current="${sicViewMode === view.id ? "page" : "false"}" data-action="set-sic-view" data-view-mode="${view.id}">
               ${view.label}
             </button>
           `
@@ -14592,12 +14594,7 @@ function renderSicFilterBar(data) {
         </label>
         <div class="sic-filter-summary">
           <span>${approvalData.items.length} SIC(s) no filtro</span>
-          <span>${approvalData.pending.length} aguardando</span>
-          <span>${approvalData.approved.length} aprovadas</span>
-          <span>${approvalData.review.length} em revisão</span>
-          <span>${approvalData.rejected.length} reprovadas</span>
-          <span>${approvalData.posted.length} postadas</span>
-          <span>${money(approvalData.pendingValue)} em análise</span>
+          <span>Cards da Demanda Operacional</span>
         </div>
         ${sicSearchQuery ? `<button class="secondary-action" type="button" data-action="clear-sic-search">Limpar busca</button>` : ""}
       </section>
@@ -14637,7 +14634,9 @@ function renderSicView(data) {
   return (views[sicViewMode] || renderSicReportView)(data);
 }
 
-function renderSicApprovalView() { return `<section id="sicApprovalDashboard"></section>${renderSicApprovalSyncedList()}`; }
+function renderSicApprovalView() {
+  return `${renderSicApprovalOverview(sicApprovalDashboardData())}${renderSicApprovalSyncedList()}<section id="sicApprovalDashboard"></section>`;
+}
 
 function renderSicApprovalSyncedList() {
   const data = sicApprovalDashboardData();
@@ -14651,13 +14650,6 @@ function renderSicApprovalSyncedList() {
         </div>
         ${renderSicApprovalSyncedSummary(data)}
       </div>
-      <section class="sic-filter-bar sic-approval-filter-bar">
-        <label class="field sic-search-field">
-          <span>Buscar na lista sincronizada</span>
-          <input data-sic-search value="${escapeAttribute(sicSearchQuery)}" placeholder="Buscar por obra, LECOM, título, analista, status ou card..." />
-        </label>
-        ${sicSearchQuery ? `<button class="secondary-action" type="button" data-action="clear-sic-search">Limpar busca</button>` : ""}
-      </section>
       ${
         rows.length
           ? `<div class="table-wrap sic-approval-table-wrap">
@@ -14749,51 +14741,106 @@ function renderSicKpis(data) {
   `;
 }
 
+function sicPercent(value,total,digits=1) { return `${number(total ? value / total * 100 : 0,digits)}%`; }
+
+function sicStatusColor(label) {
+  const colors = {"Concluído":"#087b68","Cancelado":"#758395","Pausado":"#be812a","Fazer":"#d89624","Fazendo":"#1c71b7","Aguardando Validação Obras":"#995e24","Validado Obras":"#328c81","Aprovado Diretoria":"#496bb0","Aguardando Aprovação Diretoria":"#795c9b","Pull Planning":"#8293a8"};
+  return colors[label] || "#326a9b";
+}
+
+function sicChartAttrs(item) {
+  return item.drillField ? ` data-action="open-sic-slice" data-field="${escapeAttribute(item.drillField)}" data-label="${escapeAttribute(item.drillLabel || item.label)}" role="button" tabindex="0"` : "";
+}
+
+function renderSicRank(items,options={}) {
+  if (!items.length) return `<div class="empty-state">Sem dados no filtro atual.</div>`;
+  const total = items.reduce((sum,item)=>sum+Math.max(0,Number(item.valor)||0),0);
+  const max = Math.max(1,...items.map(item=>Number(item.valor)||0));
+  let cumulative=0;
+  const format=options.money ? moneyCompact : number;
+  return `<div class="sic-rank-chart">
+    <div class="sic-chart-head"><span>${"Categoria"}</span><span>${options.pareto?"% individual / acumulado":"Volume relativo / % do total"}</span><span>${options.money?"Valor":"SICs"}</span></div>
+    ${items.map((item,index)=>{
+      const value=Math.max(0,Number(item.valor)||0);
+      cumulative+=value;
+      const color=options.status?sicStatusColor(item.label):index===0?"#154f7c":"#5489b0";
+      return `<div class="sic-rank-row${item.drillField?" is-clickable":""}"${sicChartAttrs(item)}>
+        <span class="sic-rank-label">${escapeAttribute(item.label)}</span>
+        <div class="sic-rank-plot">
+          <div class="sic-rank-track"><span class="sic-rank-fill" style="width:${value/max*100}%;background:${color}"></span></div>
+          <span class="sic-rank-percent">${sicPercent(value,total)}${options.pareto?` <span class="sic-rank-cumulative">· ${sicPercent(cumulative,total)} acum.</span>`:""}</span>
+        </div>
+        <strong class="bar-value" title="${escapeAttribute(options.money?money(value):number(value))}">${format(value)}</strong>
+      </div>`;
+    }).join("")}
+  </div>`;
+}
+
+function renderSicColumns(rows,mode) {
+  if (!rows.length) return `<div class="empty-state">Sem dados no filtro atual.</div>`;
+  const max=Math.max(1,...rows.map(row=>row.sics));
+  return `<div class="sic-column-scroll"><div class="sic-column-chart" style="grid-template-columns:repeat(${rows.length},minmax(62px,1fr))">
+    ${rows.map(row=>`<article class="sic-column-item" role="button" tabindex="0" data-action="open-sic-slice" data-field="${mode}" data-label="${escapeAttribute(row.key)}" title="${escapeAttribute(`${row.label}: ${row.sics} SICs`)}">
+      <div class="sic-column-plot"><div style="--column-height:${row.sics/max*100}%"><strong class="bar-value">${number(row.sics)}</strong></div></div>
+      <span>${escapeAttribute(row.label)}</span>
+    </article>`).join("")}</div></div><div class="sic-chart-foot">Total no recorte: <strong>${number(rows.reduce((sum,row)=>sum+row.sics,0))} SICs</strong></div>`;
+}
+
+function renderSicStatusMix(data) {
+  const parts=[{label:"Concluídas",value:data.completed.length,color:"#087b68",key:"sicCompleted"},{label:"Em fluxo",value:data.inFlow.length,color:"#d89624",key:"sicInFlow"},{label:"Canceladas",value:data.canceled.length,color:"#758395",key:"sicCanceled"}];
+  return `<section class="panel sic-status-overview"><div class="sic-status-summary"><div><h2>Composição da carteira</h2><p class="panel-subtitle">Situação atual · ${number(data.uniqueSics)} SICs no filtro</p></div><strong class="sic-completion-rate">${sicPercent(data.completed.length,data.uniqueSics)} <small>concluídas</small></strong></div>
+    <div class="sic-mix-track" aria-label="Composição por situação">${parts.map(part=>`<span style="width:${data.uniqueSics?part.value/data.uniqueSics*100:0}%;background:${part.color}" title="${part.label}: ${number(part.value)}"></span>`).join("")}</div>
+    <div class="sic-mix-legend">${parts.map(part=>`<button type="button" data-action="open-kpi-detail" data-kpi="${part.key}"><i style="background:${part.color}"></i><span>${part.label}</span><strong>${number(part.value)}</strong><small>${sicPercent(part.value,data.uniqueSics)}</small></button>`).join("")}</div>
+  </section>`;
+}
+
+function renderSicChartPanel(title,subtitle,content,extra="") {
+  return `<section class="panel sic-chart-panel ${extra}"><div class="panel-header"><div><h2>${title}</h2><p class="panel-subtitle">${subtitle}</p></div></div>${content}</section>`;
+}
+
+function renderSicExecutiveFacts(data) {
+  const avg=data.impactedWorks?data.uniqueSics/data.impactedWorks:0;
+  const types=sicCountRows("tipologia",Infinity,data.records);
+  const first=types[0];
+  const mean=data.completed.length?data.generatedValue/data.completed.length:0;
+  return `<section class="panel sic-executive-facts"><div class="panel-header"><div><h2>Leitura executiva</h2><p class="panel-subtitle">Concentração e intensidade da carteira</p></div></div>
+    <div class="sic-fact-grid"><article><small>SICs por obra</small><strong>${number(avg,1)}</strong><span>${number(data.impactedWorks)} obras impactadas</span></article><article><small>Maior concentração</small><strong>${first?sicPercent(first.valor,data.uniqueSics):"—"}</strong><span>${first?escapeAttribute(first.label):"Sem tipologia no filtro"}</span></article><article><small>Valor médio por concluída</small><strong>${data.completed.length?moneyCompact(mean):"—"}</strong><span>${number(data.completed.length)} concluídas</span></article></div></section>`;
+}
+
+function renderSicAnalystPerformance(records) {
+  if (!records.length) return `<div class="empty-state">Sem dados no filtro atual.</div>`;
+  const groups=new Map();
+  records.forEach(record=>{
+    const label=cleanImportedText(record.analista)||"Não informado";
+    const row=groups.get(label)||{label,closed:0,active:0,canceled:0,total:0};
+    row.total++;
+    if(record.statusId==="concluido")row.closed++;
+    else if(record.statusId==="cancelado")row.canceled++;
+    else row.active++;
+    groups.set(label,row);
+  });
+  const rows=[...groups.values()].sort((a,b)=>b.total-a.total||a.label.localeCompare(b.label,"pt-BR"));
+  const max=Math.max(1,...rows.map(row=>row.total));
+  return `<div class="sic-analyst-legend"><span><i style="background:#087b68"></i>Concluídas</span><span><i style="background:#d89624"></i>Em fluxo</span><span><i style="background:#758395"></i>Canceladas</span></div>
+    <div class="sic-analyst-chart"><div class="sic-chart-head"><span>Analista</span><span>Carteira por situação</span><span>Total</span><span>% concl.</span></div>
+      ${rows.map(row=>`<div class="sic-analyst-row" role="button" tabindex="0" data-action="open-sic-slice" data-field="analista" data-label="${escapeAttribute(row.label)}">
+        <strong>${escapeAttribute(row.label)}</strong><div><div class="sic-analyst-track" title="${row.closed} concluídas · ${row.active} em fluxo · ${row.canceled} canceladas"><span style="width:${row.closed/max*100}%;background:#087b68"></span><span style="width:${row.active/max*100}%;background:#d89624"></span><span style="width:${row.canceled/max*100}%;background:#758395"></span></div><small>${row.closed} concluídas · ${row.active} em fluxo · ${row.canceled} canceladas</small></div><b class="bar-value">${row.total}</b><span>${sicPercent(row.closed,row.total)}</span></div>`).join("")}</div>`;
+}
+
+function renderSicApprovalOverview(data) {
+  const parts=[{label:"Aguardando aprovação",items:data.pending,color:"#d89624"},{label:"Em revisão",items:data.review,color:"#795c9b"},{label:"Aprovadas para postagem",items:data.approved,color:"#1c71b7"},{label:"Postadas no EV",items:data.posted,color:"#087b68"},{label:"Reprovadas",items:data.rejected,color:"#758395"}];
+  const total=data.items.length;
+  return `<section class="panel sic-approval-overview"><div class="panel-header"><div><h2>Fila de aprovação e postagem</h2><p class="panel-subtitle">Cards operacionais no filtro · não confundir com o status do Kanban</p></div><strong class="sic-approval-total">${number(total)} <small>SICs</small></strong></div>
+    <div class="sic-mix-track">${parts.map(part=>`<span style="width:${total?part.items.length/total*100:0}%;background:${part.color}" title="${part.label}: ${part.items.length}"></span>`).join("")}</div>
+    <div class="sic-approval-metrics">${parts.map(part=>`<article style="--metric-color:${part.color}"><small>${part.label}</small><strong>${number(part.items.length)}</strong><span>${sicPercent(part.items.length,total)} · ${moneyCompact(part.items.reduce((sum,item)=>sum+item.value,0))}</span></article>`).join("")}</div><p class="sic-chart-foot">Valores previstos registrados na aprovação; a postagem no EV mantém as regras atuais.</p></section>`;
+}
+
 function renderSicReportView(data) {
-  return `
-    ${renderSicKpis(data)}
-    <div class="content-grid sic-report-grid">
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2>SICs por motivo</h2>
-            <p class="panel-subtitle">Distribuição dos motivos informados nos cards</p>
-          </div>
-        </div>
-        ${barList(sicCountRows("motivo", Infinity, data.records), "valor", (value) => String(value))}
-      </section>
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2>SICs por status</h2>
-            <p class="panel-subtitle">Posição atual dos cards no fluxo operacional</p>
-          </div>
-        </div>
-        ${barList(sicCountRows("status", Infinity, data.records), "valor", (value) => String(value))}
-      </section>
-    </div>
-    <div class="content-grid sic-report-grid">
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2>SICs por analista</h2>
-            <p class="panel-subtitle">Volume de cards por responsável</p>
-          </div>
-        </div>
-        ${barList(sicCountRows("analista", Infinity, data.records), "valor", (value) => String(value))}
-      </section>
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2>SICs por tipologia</h2>
-            <p class="panel-subtitle">Distribuição por tipo de unidade da obra vinculada</p>
-          </div>
-        </div>
-        ${barList(sicCountRows("tipologia", Infinity, data.records), "valor", (value) => String(value))}
-      </section>
-    </div>
-    ${renderSicHistoryPanel(data.rows)}
-  `;
+  return `${renderSicKpis(data)}
+    ${renderSicStatusMix(data)}
+    <div class="sic-studio-grid">${renderSicChartPanel("SICs por motivo","Distribuição dos motivos informados nos cards",renderSicRank(sicCountRows("motivo",Infinity,data.records)))}${renderSicChartPanel("SICs por status","Posição atual no fluxo operacional",renderSicRank(sicCountRows("status",Infinity,data.records),{status:true}))}</div>
+    <div class="sic-studio-grid">${renderSicChartPanel("SICs por analista","Volume de cards por responsável",renderSicRank(sicCountRows("analista",Infinity,data.records)))}${renderSicChartPanel("SICs por tipologia","Distribuição por tipo de unidade",renderSicRank(sicCountRows("tipologia",Infinity,data.records)))}</div>
+    ${renderSicHistoryPanel(data.rows)}`;
 }
 
 function renderSicTimelineView(data) {
@@ -14855,184 +14902,40 @@ function renderSicTimelineView(data) {
 }
 
 function renderSicExecutiveView(data) {
-  return `
-    ${renderSicKpis(data)}
-    <div class="content-grid sic-executive-grid">
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2>Nº de Obras e SICs</h2>
-            <p class="panel-subtitle">Resumo por tipologia da unidade</p>
-          </div>
-        </div>
-        ${renderSicTypologyCards(sicGroupedRecords(data.records, "tipologia").sort((a, b) => b.sics - a.sics))}
-      </section>
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2>Nº de SICs por tipologia</h2>
-            <p class="panel-subtitle">Composição quantitativa da carteira</p>
-          </div>
-        </div>
-        ${renderRingChart(sicCountRows("tipologia", Infinity, data.records), String(data.uniqueSics), "SICs")}
-      </section>
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2>Nº de SICs por estado</h2>
-            <p class="panel-subtitle">Concentração geográfica dos desvios</p>
-          </div>
-        </div>
-        ${renderSicStateGrid(sicGroupedRecords(data.records, "estado").sort((a, b) => b.sics - a.sics))}
-      </section>
-    </div>
-    <div class="sic-summary-priority-layout">
-      <section class="panel sic-compact-summary-panel">
-        <div class="panel-header">
-          <div>
-            <h2>Valor gerado por tipologia</h2>
-            <p class="panel-subtitle">Valores registrados nos cards concluídos</p>
-          </div>
-        </div>
-        ${barList(sicCostRows("tipologia", Infinity, data.completed), "valor", moneyCompact)}
-      </section>
-      ${renderSicTablePanel("Planilha consolidada por estado", "Base principal para análise — clique nos cabeçalhos para ordenar", sicGroupedRecords(data.records, "estado"), "Estado", "estado")}
-    </div>
-  `;
+  return `${renderSicKpis(data)}
+    <div class="sic-studio-grid sic-exec-overview">${renderSicStatusMix(data)}${renderSicExecutiveFacts(data)}</div>
+    <div class="sic-studio-grid">${renderSicChartPanel("Nº de SICs por tipologia","Composição quantitativa da carteira",renderRingChart(sicCountRows("tipologia",Infinity,data.records),String(data.uniqueSics),"SICs"))}${renderSicChartPanel("Nº de SICs por estado","Concentração geográfica da carteira",renderSicRank(sicCountRows("estado",Infinity,data.records)))}</div>
+    <div class="sic-studio-grid">${renderSicChartPanel("Valor gerado por tipologia","Valores registrados nos cards concluídos",renderSicRank(sicCostRows("tipologia",Infinity,data.completed),{money:true}))}${renderSicChartPanel("Nº de Obras e SICs","Intensidade de solicitações por tipo de unidade",renderSicTypologyCards(sicGroupedRecords(data.records,"tipologia").sort((a,b)=>b.sics-a.sics)))}</div>
+    ${renderSicTablePanel("Planilha consolidada por estado","Clique em uma linha para detalhar as SICs",sicGroupedRecords(data.records,"estado"),"Estado","estado")}`;
 }
 
 function renderSicDiagnosticView(data) {
-  return `
-    ${renderSicKpis(data)}
-    <div class="sic-analysis-grid">
-      <section class="panel sic-ranking-panel">
-        <div class="panel-header">
-          <div>
-            <span class="panel-eyebrow">MOTIVOS</span>
-            <h2>Motivos mais recorrentes</h2>
-            <p class="panel-subtitle">Quantidade de SICs por motivo registrado</p>
-          </div>
-        </div>
-        ${barList(sicCountRows("motivo", Infinity, data.records), "valor", (value) => `${value} SIC${value === 1 ? "" : "s"}`)}
-      </section>
-      <section class="panel sic-ranking-panel">
-        <div class="panel-header">
-          <div>
-            <span class="panel-eyebrow">STATUS</span>
-            <h2>Distribuição do fluxo</h2>
-            <p class="panel-subtitle">Onde os cards estão no Kanban</p>
-          </div>
-        </div>
-        ${barList(sicCountRows("status", Infinity, data.records), "valor", (value) => `${value} SIC${value === 1 ? "" : "s"}`)}
-      </section>
-    </div>
-    <div class="sic-analysis-grid">
-      <section class="panel sic-ranking-panel">
-        <div class="panel-header">
-          <div>
-            <span class="panel-eyebrow">ANALISTAS</span>
-            <h2>Carteira por analista</h2>
-            <p class="panel-subtitle">Quantidade de SICs sob responsabilidade</p>
-          </div>
-        </div>
-        ${barList(sicCountRows("analista", Infinity, data.records), "valor", (value) => String(value))}
-      </section>
-      <section class="panel sic-ranking-panel">
-        <div class="panel-header">
-          <div>
-            <span class="panel-eyebrow">TIPOLOGIAS</span>
-            <h2>Carteira por tipologia</h2>
-            <p class="panel-subtitle">Volume de SICs por tipo de unidade</p>
-          </div>
-        </div>
-        ${barList(sicCountRows("tipologia", Infinity, data.records), "valor", (value) => String(value))}
-      </section>
-    </div>
-    <div class="sic-full-table-stack">
-      ${renderSicTablePanel("Resumo por motivo", "Obras e SICs por motivo cadastrado", sicGroupedRecords(data.records, "motivo").sort((a, b) => b.sics - a.sics), "Motivo", "motivo")}
-      ${renderSicTablePanel("Resumo por status", "Distribuição atual dos cards", sicGroupedRecords(data.records, "status").sort((a, b) => b.sics - a.sics), "Status", "status")}
-    </div>
-  `;
+  return `${renderSicKpis(data)}
+    <div class="sic-studio-grid">${renderSicChartPanel("Motivos mais recorrentes","Pareto: participação individual e percentual acumulado",renderSicRank(sicCountRows("motivo",Infinity,data.records),{pareto:true}))}${renderSicChartPanel("Distribuição do fluxo","Etapas do Kanban e concentração de pendências",renderSicRank(sicCountRows("status",Infinity,data.records),{status:true}))}</div>
+    <div class="sic-studio-grid">${renderSicChartPanel("Carteira por analista","SICs por responsável; consulte o detalhe para ver as pendências",renderSicRank(sicCountRows("analista",Infinity,data.records)))}${renderSicChartPanel("Carteira por tipologia","SICs por tipo de unidade",renderSicRank(sicCountRows("tipologia",Infinity,data.records)))}</div>
+    <div class="sic-full-table-stack">${renderSicTablePanel("Resumo por motivo","Obras e SICs por motivo cadastrado",sicGroupedRecords(data.records,"motivo").sort((a,b)=>b.sics-a.sics),"Motivo","motivo")}${renderSicTablePanel("Resumo por status","Distribuição atual dos cards",sicGroupedRecords(data.records,"status").sort((a,b)=>b.sics-a.sics),"Status","status")}</div>`;
 }
 
 function renderSicPerformanceView(data) {
-  const months = sicTimelineRows(data.records, "month");
-  const sprints = sicTimelineRows(data.records, "sprint");
-  return `
-    ${renderSicKpis(data)}
-    <div class="sic-analysis-grid">
-      <section class="panel sic-ranking-panel">
-        <div class="panel-header">
-          <div>
-            <span class="panel-eyebrow">VOLUME</span>
-            <h2>SICs por status</h2>
-            <p class="panel-subtitle">Participação de cada etapa do fluxo operacional</p>
-          </div>
-        </div>
-        ${barList(sicCountRows("status", Infinity, data.records), "valor", (value) => `${value} SIC${value === 1 ? "" : "s"}`)}
-      </section>
-      <section class="panel sic-ranking-panel">
-        <div class="panel-header">
-          <div>
-            <span class="panel-eyebrow">RESPONSABILIDADE</span>
-            <h2>SICs por analista</h2>
-            <p class="panel-subtitle">Distribuição da carteira operacional</p>
-          </div>
-        </div>
-        ${barList(sicCountRows("analista", Infinity, data.records), "valor", (value) => String(value))}
-      </section>
-    </div>
-    <div class="sic-analysis-grid">
-      <section class="panel sic-ranking-panel">
-        <div class="panel-header"><div><h2>SICs por mês</h2><p class="panel-subtitle">Volume de cards por mês de criação</p></div></div>
-        ${barList(months.map((row) => ({ ...row, valor: row.sics, drillField: "month", drillLabel: row.key })), "valor", (value) => String(value))}
-      </section>
-      <section class="panel sic-ranking-panel">
-        <div class="panel-header"><div><h2>SICs por sprint</h2><p class="panel-subtitle">Volume de cards por ciclo operacional</p></div></div>
-        ${barList(sprints.map((row) => ({ label: row.label, valor: row.sics, drillField: "sprint", drillLabel: row.key })), "valor", (value) => String(value))}
-      </section>
-    </div>
-    <div class="sic-full-table-stack">
-      ${renderSicTablePanel("Obras com mais SICs", "Ranking por quantidade de cards", sicGroupedRecords(data.records, "nomeObra").sort((a, b) => b.sics - a.sics), "Obra", "nomeObra")}
-      ${renderSicTablePanel("SICs por tipologia", "Distribuição por tipo de unidade", sicGroupedRecords(data.records, "tipologia").sort((a, b) => b.sics - a.sics), "Tipologia", "tipologia")}
-    </div>
-  `;
+  const months=sicTimelineRows(data.records,"month");
+  const sprints=sicTimelineRows(data.records,"sprint");
+  return `${renderSicKpis(data)}
+    <div class="sic-studio-grid">${renderSicChartPanel("SICs por mês","Volume por mês de criação",renderSicColumns(months,"month"))}${renderSicChartPanel("SICs por sprint","Volume por ciclo operacional",renderSicColumns(sprints,"sprint"))}</div>
+    <div class="sic-studio-grid">${renderSicChartPanel("SICs por analista","Carteira por responsável e percentual de conclusão",renderSicAnalystPerformance(data.records))}${renderSicChartPanel("SICs por status","Participação de cada etapa no fluxo operacional",renderSicRank(sicCountRows("status",Infinity,data.records),{status:true}))}</div>
+    <div class="sic-full-table-stack">${renderSicTablePanel("Obras com mais SICs","Ranking por quantidade de cards",sicGroupedRecords(data.records,"nomeObra").sort((a,b)=>b.sics-a.sics),"Obra","nomeObra")}${renderSicTablePanel("SICs por tipologia","Distribuição por tipo de unidade",sicGroupedRecords(data.records,"tipologia").sort((a,b)=>b.sics-a.sics),"Tipologia","tipologia")}</div>`;
 }
 
-function renderRingChart(items, centerValue, centerLabel) {
+function renderRingChart(items,centerValue,centerLabel) {
   if (!items.length) return `<div class="empty-state">Sem dados para exibir.</div>`;
-  const colors = ["#005ca9", "#2f80ed", "#008f5a", "#f79009", "#0f7c9b", "#9aaaba", "#d92d20", "#b7791f"];
-  const total = items.reduce((sum, item) => sum + Math.abs(item.valor || 0), 0) || 1;
-  let cursor = 0;
-  const stops = items
-    .map((item, index) => {
-      const share = (Math.abs(item.valor || 0) / total) * 100;
-      const start = cursor;
-      cursor += share;
-      return `${colors[index % colors.length]} ${start}% ${cursor}%`;
-    })
-    .join(", ");
-  return `
-    <div class="ring-panel">
-      <div class="ring-chart" style="background: conic-gradient(${stops})">
-        <span>${centerValue}</span>
-        <small>${centerLabel}</small>
-      </div>
-      <div class="ring-legend">
-        ${items
-          .map(
-            (item, index) => `
-              <span>
-                <i style="background:${colors[index % colors.length]}"></i>
-                <strong>${item.label}</strong>
-                <small>${number(item.valor || 0)} SIC${Number(item.valor || 0) === 1 ? "" : "s"}</small>
-              </span>
-            `
-          )
-          .join("")}
-      </div>
-    </div>
-  `;
+  const colors=["#154f7c","#3586af","#087b68","#d89624","#795c9b","#a7b7c5","#c76c44","#567c80","#566477"];
+  const total=items.reduce((sum,item)=>sum+Math.max(0,Number(item.valor)||0),0)||1;
+  let cursor=0;
+  const stops=items.map((item,index)=>{
+    const start=cursor;
+    cursor+=Math.max(0,Number(item.valor)||0)/total*100;
+    return `${colors[index%colors.length]} ${start}% ${cursor}%`;
+  }).join(", ");
+  return `<div class="sic-donut-layout"><div class="sic-donut" style="background:conic-gradient(${stops})"><div><strong>${escapeAttribute(centerValue)}</strong><small>${escapeAttribute(centerLabel)}</small></div></div><div class="sic-donut-legend">${items.map((item,index)=>`<div class="sic-donut-row" ${sicChartAttrs(item)}><i style="background:${colors[index%colors.length]}"></i><span>${escapeAttribute(item.label)}</span><strong>${number(item.valor)}</strong><small>${sicPercent(item.valor,total)}</small></div>`).join("")}</div></div>`;
 }
 
 function fieldLabel(field) {
@@ -15166,26 +15069,6 @@ function renderSicTypologyCards(rows) {
               <strong>${row.sics}</strong>
               <span>SICs</span>
               <b>${row.label}</b>
-            </article>
-          `
-        )
-        .join("")}
-    </div>
-  `;
-}
-
-function renderSicStateGrid(rows) {
-  if (!rows.length) return `<div class="empty-state">Sem estados registrados.</div>`;
-  const max = Math.max(...rows.map((row) => row.sics), 1);
-  return `
-    <div class="sic-state-grid">
-      ${rows
-        .map(
-          (row) => `
-            <article style="--weight:${Math.max((row.sics / max) * 100, 10)}%" role="button" tabindex="0" data-action="open-sic-slice" data-field="estado" data-label="${escapeAttribute(row.label)}">
-              <strong>${row.label}</strong>
-              <span>${row.sics} SICs | ${row.works} obras</span>
-              <small>${money(row.valor)}</small>
             </article>
           `
         )
