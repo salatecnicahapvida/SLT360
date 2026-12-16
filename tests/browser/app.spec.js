@@ -3179,6 +3179,61 @@ test('SIC study is sourced only from operational SIC demand cards',async({page})
  expect(b.errors).toEqual([]);
 });
 
+
+test('SIC indicators reconcile by operational card even when displayed references repeat',async({page})=>{
+ const statuses=['concluido','concluido','pausado','aprovacaoDiretoria','cancelado','fazendo'];
+ const amounts=[100,-50,900,1000,400,null];
+ const approval=['Pendente','Em revisão','Pendente','Aprovado','Reprovado','Pendente'];
+ const demands=statuses.map((coluna,index)=>({
+   ...structuredClone(payload.state.demands[0]),id:'sic-reconcile-'+index,obraId:'test-work',tipo:'SIC',coluna,
+   createdAt:'2026-09-20T12:00:00Z',analistaResponsavel:'Ana',valorGerado:amounts[index],
+   sicApprovalStatus:approval[index],sicIds:[],
+   sicMetadata:{tituloSic:'SIC reconciliação '+index,numeroSic:'REFERENCIA-COMPARTILHADA',lecomNumber:'LECOM-'+index,motivo:'RevisaoProjeto'},
+ }));
+ const nonSic={...structuredClone(payload.state.demands[1]),id:'not-sic-reconcile',tipo:'EmissaoInicial',valorGerado:99999};
+ const b=await backend(page,'Admin',false,{demandRecords:[...demands,nonSic],analystNames:['Ana']});await login(page);
+ await page.getByRole('button',{name:'Abrir Obras'}).click();
+ await page.locator('[data-view="sics"]').filter({visible:true}).first().click();
+ const kpi=(key)=>page.locator('.sic-kpi-grid [data-kpi="'+key+'"]');
+ await expect(kpi('sicTotal').locator('strong')).toHaveText('6');
+ await expect(kpi('sicCompleted').locator('strong')).toHaveText('2');
+ await expect(kpi('sicCanceled').locator('strong')).toHaveText('1');
+ await expect(kpi('sicInFlow').locator('strong')).toHaveText('3');
+ await expect(kpi('sicPaused').locator('strong')).toHaveText('1');
+ await expect(kpi('sicDirector').locator('strong')).toHaveText('1');
+ await expect(kpi('sicValue')).toContainText('R$ 150,00');
+ const panel=(name)=>page.locator('section.panel').filter({has:page.getByRole('heading',{name,exact:true})});
+ const graphTotal=async(name)=> (await panel(name).locator('.bar-value').allTextContents()).reduce((total,value)=>total+Number.parseInt(value,10),0);
+ expect(await graphTotal('SICs por status')).toBe(6);
+ expect(await graphTotal('SICs por motivo')).toBe(6);
+ await expect(page.locator('[data-action="open-sic-detail"]')).toHaveCount(6);
+ await kpi('sicCompleted').click();
+ await expect(page.getByRole('heading',{name:'SICs concluídas',exact:true})).toBeVisible();
+ await expect(page.locator('[data-kpi-row]')).toHaveCount(2);
+ await page.locator('.kpi-modal-card button[aria-label="Fechar"]').click();
+ await kpi('sicValue').click();
+ await expect(page.locator('[data-kpi-row]')).toHaveCount(2);
+ await page.locator('.kpi-modal-card button[aria-label="Fechar"]').click();
+ await page.locator('[data-sic-search]').fill('sic-reconcile-4');
+ await expect(kpi('sicTotal').locator('strong')).toHaveText('1');
+ await expect(kpi('sicCanceled').locator('strong')).toHaveText('1');
+ await expect(kpi('sicValue')).toContainText('R$ 0,00');
+ await page.locator('[data-sic-search]').fill('');
+ await page.locator('[data-view-mode="executive"]').click();
+ await expect(panel('Valor gerado por tipologia')).toContainText('R$ 150');
+ await page.locator('[data-view-mode="diagnostic"]').click();
+ expect(await graphTotal('Distribuição do fluxo')).toBe(6);
+ await page.locator('[data-view-mode="performance"]').click();
+ expect(await graphTotal('SICs por status')).toBe(6);
+ expect(await graphTotal('SICs por mês')).toBe(6);
+ expect(await graphTotal('SICs por sprint')).toBe(6);
+ await page.locator('[data-view-mode="approval"]').click();
+ await expect(page.locator('.sic-approval-sync-summary')).toContainText('6 SIC(s) no filtro');
+ await expect(page.locator('.sic-approval-sync-summary')).toContainText('em revisão');
+ await expect(page.locator('.sic-approval-sync-summary')).toContainText('reprovadas');
+ expect(b.requests).toHaveLength(0);expect(b.errors).toEqual([]);
+});
+
 test('database grants allow finance for an analyst while SIC study remains read-only operational data',async({page})=>{
  const b=await backend(page,'Analista');await login(page);
  await page.locator('[data-view="budget"]').filter({visible:true}).first().click();
