@@ -1744,7 +1744,7 @@ function evContractInputMarkup(work, { targetKey, label, group, technicalValue, 
   const editable = canEditEVContractValues() && !disabled;
   return `
     <div class="ev-contract-cell" data-ev-contract-target="${escapeAttribute(targetKey)}" data-ev-contract-group="${escapeAttribute(group)}" data-ev-contract-technical="${Number(technicalValue || 0)}">
-      <input class="ev-contract-input" data-ev-contract-input data-contract-target="${escapeAttribute(targetKey)}" data-contract-label="${escapeAttribute(label)}" data-contract-group="${escapeAttribute(group)}" inputmode="decimal" value="${amount === null ? "" : currencyInputValue(amount)}" placeholder="Não informado" aria-label="Valor contratado de ${escapeAttribute(label)}" ${editable ? "" : "readonly"} />
+      <input class="ev-contract-input" data-ev-contract-input data-contract-target="${escapeAttribute(targetKey)}" data-contract-label="${escapeAttribute(label)}" data-contract-group="${escapeAttribute(group)}" inputmode="decimal" value="${amount === null ? "" : currencyInputValue(amount)}" placeholder="A preencher" aria-label="Valor contratado de ${escapeAttribute(label)}" ${editable ? "" : "readonly"} />
       <small data-ev-contract-difference>${amount === null ? "Aguardando Suprimentos" : `Saldo ${money(Number(technicalValue || 0) - amount)}`}</small>
     </div>
   `;
@@ -9561,23 +9561,20 @@ function renderEVGroupHeader(work, category, label, total, contractTargets = [])
   );
   return `
     <tr class="ev-section-row" data-ev-group-header="${category}">
-      <td colspan="8">
-        <div class="ev-section-heading">
-          <span>${label}<strong data-ev-group-total="${category}">${money(total)}</strong></span>
-          <div class="ev-section-contract">
-            <small>Contratado</small>
-            ${category === "CustosDaObra"
-              ? evContractInputMarkup(work, {
-                  targetKey: evContractTargetKey("works"),
-                  label: "Obra",
-                  group: category,
-                  technicalValue: total,
-                })
-              : `<strong data-ev-contract-group-total="${category}">${money(contractedTotal)}</strong>`}
-          </div>
-          <button class="ghost-button compact-action ev-add-line-action" type="button" data-action="add-ev-local-line" data-category="${category}">+ Nova linha</button>
-        </div>
+      <td colspan="2"><span class="ev-section-label">${label}</span></td>
+      <td class="numeric"><strong data-ev-group-total="${category}">${money(total)}</strong></td>
+      <td class="numeric ev-section-contract-value">
+        ${category === "CustosDaObra"
+          ? evContractInputMarkup(work, {
+              targetKey: evContractTargetKey("works"),
+              label: "Obra",
+              group: category,
+              technicalValue: total,
+            })
+          : `<strong data-ev-contract-group-total="${category}">${money(contractedTotal)}</strong>`}
       </td>
+      <td colspan="3"></td>
+      <td><button class="ghost-button compact-action ev-add-line-action" type="button" data-action="add-ev-local-line" data-category="${category}">+ Nova linha</button></td>
     </tr>
   `;
 }
@@ -9592,7 +9589,7 @@ function renderEVGroupedEditableRow(work, row, baseTotal, { hideEmpty = true, ex
   const hideRow = hideEmpty && Math.abs(value) < 0.000001;
   const localName = local ? String(line?.localName || "") : discipline.nome;
   const contractCell = category === "CustosDaObra"
-    ? `<span class="ev-contract-inherited">Incluído no total de Obra</span>`
+    ? `<span class="ev-contract-dash" aria-label="Contratação consolidada na linha Obra">—</span>`
     : isRiskLine({ disciplinaId: discipline.id })
       ? `<span class="ev-contract-not-applicable">Não contratável</span>`
       : evContractInputMarkup(work, {
