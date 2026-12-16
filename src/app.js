@@ -3101,19 +3101,15 @@ function haptecPortfolioDataAnswer() {
 }
 
 function haptecSicDataAnswer() {
-  const total = state.sics.length;
-  if (!total) return haptecMissingDataMessage("Ainda não há SIC cadastrada na base atual.");
+  const data = sicDashboardData({ ignoreSearch: true });
   const approved = state.sics.filter((sic) => sic.status === "Aprovado");
-  const pending = state.sics.filter((sic) => sic.status === "Pendente");
   const approvedValue = approved.reduce((sum, sic) => sum + sicTotal(sic), 0);
-  const top = state.sics
-    .map((sic) => ({ sic, value: Math.abs(sicTotal(sic)) }))
-    .sort((a, b) => b.value - a.value)[0];
   return [
-    `Temos ${total} SIC(s) cadastrada(s) no sistema.`,
-    `${approved.length} aprovada(s), ${pending.length} pendente(s).`,
-    `Impacto aprovado no EV: ${money(approvedValue)}.`,
-    top ? `Maior SIC: ${top.sic.titulo || top.sic.id}, com ${money(top.value)}.` : "Ainda sem valor de SIC para analisar."
+    `Temos ${data.uniqueSics} SIC(s) na Demanda Operacional, em ${data.impactedWorks} obra(s).`,
+    `${data.completed.length} concluída(s), ${data.inFlow.length} em fluxo (incluindo ${data.paused.length} pausada(s)), ${data.canceled.length} cancelada(s).`,
+    `${data.director.length} SIC(s) na Diretoria, aguardando ou já aprovadas.`,
+    `Valor gerado pelas concluídas: ${money(data.generatedValue)}.`,
+    `Impacto aprovado no EV (base de SICs integradas): ${money(approvedValue)}.`,
   ].join("\n");
 }
 
@@ -5216,35 +5212,49 @@ function sicKpiDetailData(key) {
     sicSuppressions: data.suppressions,
     sicWorks: data.records,
     sicTotal: data.records,
+    sicInFlow: data.inFlow,
+    sicPaused: data.paused,
+    sicDirector: data.director,
+    sicCompleted: data.completed,
+    sicCanceled: data.canceled,
+    sicValue: data.completed,
   };
   const titles = {
     sicImpact: "Impacto líquido das SICs",
-    sicAdditives: "Valores de Aditivos",
-    sicSuppressions: "Supressões",
+    sicAdditives: "Valores de aditivos registrados",
+    sicSuppressions: "Supressões registradas",
     sicWorks: "Obras impactadas por SICs",
     sicTotal: "SICs analisadas",
+    sicInFlow: "SICs em fluxo (inclui pausadas)",
+    sicPaused: "SICs pausadas",
+    sicDirector: "SICs na Diretoria",
+    sicCompleted: "SICs concluídas",
+    sicCanceled: "SICs canceladas",
+    sicValue: "Valor gerado pelas SICs concluídas",
   };
   const records = selectors[key];
   if (!records) return null;
   const rows = sicSummaryRows(records);
+  const signed = ["sicImpact", "sicAdditives", "sicSuppressions"].includes(key);
+  const value = (record) => signed ? record.signedValue : record.valor;
   return {
     title: titles[key],
-    subtitle: "Detalhe filtrado da base histórica de SICs.",
+    subtitle: "Cards do tipo SIC da Demanda Operacional, no filtro atual.",
     eyebrow: "BI de SICs",
     metrics: [
-      { label: "Linhas", value: String(records.length) },
       { label: "SICs", value: String(rows.length) },
       { label: "Obras", value: String(new Set(records.map((record) => `${record.obra}|${record.nomeObra}`)).size) },
-      { label: "Impacto", value: money(records.reduce((sum, record) => sum + record.valor, 0)) },
+      { label: "Concluídas", value: String(records.filter((record) => record.statusId === "concluido").length) },
+      { label: key === "sicValue" ? "Valor gerado" : signed ? "Valor assinado" : "Valor registrado", value: money(records.reduce((sum, record) => sum + value(record), 0)) },
     ],
-    columns: ["SIC", "Obra", "Movimento", "Disciplinas", "Valor", "Sprint"],
+    columns: ["SIC / Card", "Obra", "Status", "Motivo", "Valor", "Sprint / Analista"],
     rows: rows.map((sic) => [
-      `<strong>${sic.id}</strong>`,
-      `<strong>${sic.nomeObra}</strong><br /><span class="muted">${sic.estado}</span>`,
-      sic.movimento,
-      sic.disciplinas.slice(0, 3).join(", "),
-      money(sic.valor),
-      sic.sprint,
+      `<strong>${escapeAttribute(sic.id)}</strong><br /><span class="muted">${escapeAttribute(sic.cardId || sic.actionId || "")}</span>`,
+      `<strong>${escapeAttribute(sic.nomeObra)}</strong><br /><span class="muted">${escapeAttribute(sic.estado)}</span>`,
+      escapeAttribute(sic.status),
+      escapeAttribute(sic.motivos.join(", ")),
+      money(value(sic)),
+      `${escapeAttribute(sic.sprint)}<br /><span class="muted">${escapeAttribute(sic.analista)}</span>`,
     ]),
     view: "sics",
     viewLabel: "Abrir SICs",
@@ -11710,7 +11720,7 @@ function renderClinicalSettings() {
 }
 
 function renderBudgetSicPanel(riskReserve) {
-  const records = sicLineRecords();
+  const records = sicLineRecords().map((record) => ({ ...record, valor: record.signedValue }));
   const additions = records.filter((record) => record.valor > 0);
   const suppressions = records.filter((record) => record.valor < 0);
   const additiveValue = additions.reduce((sum, record) => sum + record.valor, 0);
@@ -11723,7 +11733,7 @@ function renderBudgetSicPanel(riskReserve) {
       <div class="panel-header">
         <div>
           <h2>Atualização financeira das SICs</h2>
-          <p class="panel-subtitle">SICs integradas ao controle de verba, com aditivos, supressões, saldo de risco e causas de variação</p>
+          <p class="panel-subtitle">Valores registrados nos cards operacionais (com sinal original). Não equivalem ao impacto aprovado no EV.</p>
         </div>
         <button class="secondary-action" type="button" data-view="sics">Abrir BI de SICs</button>
       </div>
@@ -11731,8 +11741,8 @@ function renderBudgetSicPanel(riskReserve) {
         ${miniMetric("Valores de Aditivos", money(additiveValue))}
         ${miniMetric("Supressões", `-${money(suppressionValue)}`)}
         ${miniMetric("Impacto líquido", money(netValue))}
-        ${miniMetric("Uso da reserva", `${number(riskUse, 1)}%`)}
-        ${miniMetric("SICs pendentes", String(pending.length))}
+        ${miniMetric("Aditivos registrados / reserva", riskReserve > 0 ? `${number(riskUse, 1)}%` : "Não informada")}
+        ${miniMetric("SICs pendentes na base de EV", String(pending.length))}
       </div>
       <div class="content-grid">
         <section>
@@ -14246,6 +14256,8 @@ function sicLineRecords() {
         nomeObra: work?.nome || metadata.obraNome || "Obra não localizada",
         disciplina: "Não se aplica",
         valor: recordedValue,
+        signedValue: demandRecordedValue(demand),
+        hasRecordedValue: demandHasRecordedValue(demand),
         motivo: motivationLabel(metadata.motivo),
         movimento: status,
         sprint: sprint?.nome || demand.sprintId || "Sem sprint",
@@ -14266,7 +14278,7 @@ function sicLineRecords() {
 function sicSummaryRows(records = sicLineRecords()) {
   const map = new Map();
   records.forEach((record) => {
-    const key = `${record.source}|${record.id}|${record.obra}|${record.nomeObra}|${record.movimento}`;
+    const key = sicSummaryKey(record);
     const current =
       map.get(key) ||
       {
@@ -14371,6 +14383,7 @@ function sicApprovalDashboardData() {
   const pending = items.filter((item) => item.approval.status === "Pendente");
   const approved = items.filter((item) => item.approval.status === "Aprovado");
   const rejected = items.filter((item) => item.approval.status === "Reprovado");
+  const review = items.filter((item) => item.approval.status === "Em revisão");
   const posted = items.filter((item) => item.approval.status === "Postada");
   return {
     items,
@@ -14378,6 +14391,7 @@ function sicApprovalDashboardData() {
     pending,
     approved,
     rejected,
+    review,
     posted,
     totalValue: items.reduce((sum, item) => sum + item.value, 0),
     pendingValue: pending.reduce((sum, item) => sum + item.value, 0),
@@ -14458,7 +14472,10 @@ function sicDashboardData(options = {}) {
   const paused = records.filter((record) => record.statusId === "pausado");
   const director = records.filter((record) => ["aprovacaoDiretoria", "aprovadoDiretoria"].includes(record.statusId));
   const inFlow = records.filter((record) => !["concluido", "cancelado"].includes(record.statusId));
-  const generatedValue = records.reduce((sum, record) => sum + (Number(record.valor) || 0), 0);
+  const generatedValue = completed.reduce((sum, record) => sum + (Number(record.valor) || 0), 0);
+  const totalRecordedValue = records.reduce((sum, record) => sum + (Number(record.valor) || 0), 0);
+  const additions = records.filter((record) => record.signedValue > 0);
+  const suppressions = records.filter((record) => record.signedValue < 0);
   return {
     allRecords,
     records,
@@ -14469,10 +14486,13 @@ function sicDashboardData(options = {}) {
     director,
     inFlow,
     generatedValue,
-    netImpact: generatedValue,
-    totalAbs: generatedValue,
+    totalRecordedValue,
+    additions,
+    suppressions,
+    netImpact: records.reduce((sum, record) => sum + record.signedValue, 0),
+    totalAbs: totalRecordedValue,
     impactedWorks: new Set(records.map((record) => `${record.obra}|${record.nomeObra}`)).size,
-    uniqueSics: new Set(records.map((record) => record.cardId || record.actionId || record.id)).size,
+    uniqueSics: rows.length,
     period: sicPeriodLabel(records),
   };
 }
@@ -14483,6 +14503,9 @@ function filterSicRecords(records) {
   return records.filter((record) => {
     const text = normalizeSearchText([
       record.id,
+      record.cardId,
+      record.lecom,
+      record.titulo,
       record.obra,
       record.nomeObra,
       record.disciplina,
@@ -14532,7 +14555,7 @@ function sicGroupedRecords(records, getLabel) {
     current.count += 1;
     if (value >= 0) current.additions += value;
     else current.suppressions += Math.abs(value);
-    current.sicIds.add(record.id);
+    current.sicIds.add(sicSummaryKey(record));
     current.workIds.add(`${record.obra}|${record.nomeObra}`);
     map.set(label, current);
   });
@@ -14571,6 +14594,8 @@ function renderSicFilterBar(data) {
           <span>${approvalData.items.length} SIC(s) no filtro</span>
           <span>${approvalData.pending.length} aguardando</span>
           <span>${approvalData.approved.length} aprovadas</span>
+          <span>${approvalData.review.length} em revisão</span>
+          <span>${approvalData.rejected.length} reprovadas</span>
           <span>${approvalData.posted.length} postadas</span>
           <span>${money(approvalData.pendingValue)} em análise</span>
         </div>
@@ -14665,6 +14690,8 @@ function renderSicApprovalSyncedSummary(data) {
       <span>${data.items.length} SIC(s) no filtro</span>
       <span>${data.pending.length} aguardando</span>
       <span>${data.approved.length} aprovadas</span>
+      <span>${data.review.length} em revisão</span>
+      <span>${data.rejected.length} reprovadas</span>
       <span>${data.posted.length} postadas</span>
       <strong>${money(data.pendingValue)} em análise</strong>
     </div>
@@ -14706,12 +14733,17 @@ function renderSicApprovalRow(item) {
 }
 
 function renderSicKpis(data) {
+  const rate = (count) => `${number(data.uniqueSics ? count / data.uniqueSics * 100 : 0, 1)}% da carteira`;
+  const awaitingDirector = data.director.filter((record) => record.statusId === "aprovacaoDiretoria").length;
+  const approvedDirector = data.director.length - awaitingDirector;
   return `
     <section class="kpi-grid sic-kpi-grid">
-      ${kpi("SICs", number(data.uniqueSics), "Cards do tipo SIC na Demanda Operacional", "blue", "", "sicTotal")}
-      ${kpi("Em fluxo", number(data.inFlow.length), "Cards ainda não concluídos ou cancelados", "orange", "", "sicInFlow")}
-      ${kpi("Diretoria", number(data.director.length), "Aguardando aprovação ou já aprovadas pela Diretoria", "blue", "", "sicDirector")}
-      ${kpi("Concluídas", number(data.completed.length), "Cards concluídos", "green", "", "sicCompleted")}
+      ${kpi("SICs", number(data.uniqueSics), `${number(data.impactedWorks)} obras no filtro`, "blue", "", "sicTotal")}
+      ${kpi("Em fluxo", number(data.inFlow.length), `${rate(data.inFlow.length)} · inclui pausadas`, "orange", "", "sicInFlow")}
+      ${kpi("Pausadas", number(data.paused.length), "Parte das SICs em fluxo", "orange", "", "sicPaused")}
+      ${kpi("Diretoria", number(data.director.length), `${awaitingDirector} aguardando · ${approvedDirector} aprovadas`, "blue", "", "sicDirector")}
+      ${kpi("Concluídas", number(data.completed.length), rate(data.completed.length), "green", "", "sicCompleted")}
+      ${kpi("Canceladas", number(data.canceled.length), rate(data.canceled.length), "red", "", "sicCanceled")}
       ${kpi("Valor gerado", moneyCompact(data.generatedValue), `${money(data.generatedValue)} registrado nos cards concluídos`, "blue", "", "sicValue")}
     </section>
   `;
@@ -14728,7 +14760,7 @@ function renderSicReportView(data) {
             <p class="panel-subtitle">Distribuição dos motivos informados nos cards</p>
           </div>
         </div>
-        ${barList(sicCountRows("motivo", 10, data.records), "valor", (value) => String(value))}
+        ${barList(sicCountRows("motivo", Infinity, data.records), "valor", (value) => String(value))}
       </section>
       <section class="panel">
         <div class="panel-header">
@@ -14737,7 +14769,7 @@ function renderSicReportView(data) {
             <p class="panel-subtitle">Posição atual dos cards no fluxo operacional</p>
           </div>
         </div>
-        ${barList(sicCountRows("status", 10, data.records), "valor", (value) => String(value))}
+        ${barList(sicCountRows("status", Infinity, data.records), "valor", (value) => String(value))}
       </section>
     </div>
     <div class="content-grid sic-report-grid">
@@ -14748,7 +14780,7 @@ function renderSicReportView(data) {
             <p class="panel-subtitle">Volume de cards por responsável</p>
           </div>
         </div>
-        ${barList(sicCountRows("analista", 10, data.records), "valor", (value) => String(value))}
+        ${barList(sicCountRows("analista", Infinity, data.records), "valor", (value) => String(value))}
       </section>
       <section class="panel">
         <div class="panel-header">
@@ -14757,7 +14789,7 @@ function renderSicReportView(data) {
             <p class="panel-subtitle">Distribuição por tipo de unidade da obra vinculada</p>
           </div>
         </div>
-        ${barList(sicCountRows("tipologia", 10, data.records), "valor", (value) => String(value))}
+        ${barList(sicCountRows("tipologia", Infinity, data.records), "valor", (value) => String(value))}
       </section>
     </div>
     ${renderSicHistoryPanel(data.rows)}
@@ -14797,7 +14829,7 @@ function renderSicTimelineView(data) {
             <p class="panel-subtitle">Volume de solicitações no ciclo operacional</p>
           </div>
         </div>
-        ${barList(sprints.slice(0, 12).map((row) => ({ label: row.label, valor: row.sics, drillField: "sprint", drillLabel: row.key })), "valor", (value) => String(value))}
+        ${barList(sprints.map((row) => ({ label: row.label, valor: row.sics, drillField: "sprint", drillLabel: row.key })), "valor", (value) => String(value))}
       </section>
       <section class="panel">
         <div class="panel-header">
@@ -14806,7 +14838,7 @@ function renderSicTimelineView(data) {
             <p class="panel-subtitle">Impacto financeiro por ciclo</p>
           </div>
         </div>
-        ${barList(sprints.slice(0, 12).map((row) => ({ ...row, drillField: "sprint", drillLabel: row.key })), "valor", money)}
+        ${barList(sprints.map((row) => ({ ...row, drillField: "sprint", drillLabel: row.key })), "valor", money)}
       </section>
       <section class="panel">
         <div class="panel-header">
@@ -14818,7 +14850,7 @@ function renderSicTimelineView(data) {
         ${barList(months.map((row) => ({ ...row, valor: row.sics, drillField: "month", drillLabel: row.key })), "valor", (value) => String(value))}
       </section>
     </div>
-    ${renderSicHistoryPanel(data.rows.slice(0, 120))}
+    ${renderSicHistoryPanel(data.rows)}
   `;
 }
 
@@ -14833,7 +14865,7 @@ function renderSicExecutiveView(data) {
             <p class="panel-subtitle">Resumo por tipologia da unidade</p>
           </div>
         </div>
-        ${renderSicTypologyCards(sicGroupedRecords(data.records, "tipologia").slice(0, 7))}
+        ${renderSicTypologyCards(sicGroupedRecords(data.records, "tipologia").sort((a, b) => b.sics - a.sics))}
       </section>
       <section class="panel">
         <div class="panel-header">
@@ -14842,7 +14874,7 @@ function renderSicExecutiveView(data) {
             <p class="panel-subtitle">Composição quantitativa da carteira</p>
           </div>
         </div>
-        ${renderRingChart(sicCountRows("tipologia", 8, data.records), String(data.uniqueSics), "SICs")}
+        ${renderRingChart(sicCountRows("tipologia", Infinity, data.records), String(data.uniqueSics), "SICs")}
       </section>
       <section class="panel">
         <div class="panel-header">
@@ -14851,7 +14883,7 @@ function renderSicExecutiveView(data) {
             <p class="panel-subtitle">Concentração geográfica dos desvios</p>
           </div>
         </div>
-        ${renderSicStateGrid(sicGroupedRecords(data.records, "estado").slice(0, 12))}
+        ${renderSicStateGrid(sicGroupedRecords(data.records, "estado").sort((a, b) => b.sics - a.sics))}
       </section>
     </div>
     <div class="sic-summary-priority-layout">
@@ -14862,7 +14894,7 @@ function renderSicExecutiveView(data) {
             <p class="panel-subtitle">Valores registrados nos cards concluídos</p>
           </div>
         </div>
-        ${barList(sicCostRows("tipologia", 8, data.records), "valor", moneyCompact)}
+        ${barList(sicCostRows("tipologia", Infinity, data.completed), "valor", moneyCompact)}
       </section>
       ${renderSicTablePanel("Planilha consolidada por estado", "Base principal para análise — clique nos cabeçalhos para ordenar", sicGroupedRecords(data.records, "estado"), "Estado", "estado")}
     </div>
@@ -14881,7 +14913,7 @@ function renderSicDiagnosticView(data) {
             <p class="panel-subtitle">Quantidade de SICs por motivo registrado</p>
           </div>
         </div>
-        ${barList(sicCountRows("motivo", 10, data.records), "valor", (value) => `${value} SIC${value === 1 ? "" : "s"}`)}
+        ${barList(sicCountRows("motivo", Infinity, data.records), "valor", (value) => `${value} SIC${value === 1 ? "" : "s"}`)}
       </section>
       <section class="panel sic-ranking-panel">
         <div class="panel-header">
@@ -14891,7 +14923,7 @@ function renderSicDiagnosticView(data) {
             <p class="panel-subtitle">Onde os cards estão no Kanban</p>
           </div>
         </div>
-        ${barList(sicCountRows("status", 10, data.records), "valor", (value) => `${value} SIC${value === 1 ? "" : "s"}`)}
+        ${barList(sicCountRows("status", Infinity, data.records), "valor", (value) => `${value} SIC${value === 1 ? "" : "s"}`)}
       </section>
     </div>
     <div class="sic-analysis-grid">
@@ -14903,7 +14935,7 @@ function renderSicDiagnosticView(data) {
             <p class="panel-subtitle">Quantidade de SICs sob responsabilidade</p>
           </div>
         </div>
-        ${barList(sicCountRows("analista", 10, data.records), "valor", (value) => String(value))}
+        ${barList(sicCountRows("analista", Infinity, data.records), "valor", (value) => String(value))}
       </section>
       <section class="panel sic-ranking-panel">
         <div class="panel-header">
@@ -14913,17 +14945,19 @@ function renderSicDiagnosticView(data) {
             <p class="panel-subtitle">Volume de SICs por tipo de unidade</p>
           </div>
         </div>
-        ${barList(sicCountRows("tipologia", 10, data.records), "valor", (value) => String(value))}
+        ${barList(sicCountRows("tipologia", Infinity, data.records), "valor", (value) => String(value))}
       </section>
     </div>
     <div class="sic-full-table-stack">
-      ${renderSicTablePanel("Resumo por motivo", "Obras e SICs por motivo cadastrado", sicGroupedRecords(data.records, "motivo").slice(0, 20), "Motivo", "motivo")}
-      ${renderSicTablePanel("Resumo por status", "Distribuição atual dos cards", sicGroupedRecords(data.records, "status").slice(0, 20), "Status", "status")}
+      ${renderSicTablePanel("Resumo por motivo", "Obras e SICs por motivo cadastrado", sicGroupedRecords(data.records, "motivo").sort((a, b) => b.sics - a.sics), "Motivo", "motivo")}
+      ${renderSicTablePanel("Resumo por status", "Distribuição atual dos cards", sicGroupedRecords(data.records, "status").sort((a, b) => b.sics - a.sics), "Status", "status")}
     </div>
   `;
 }
 
 function renderSicPerformanceView(data) {
+  const months = sicTimelineRows(data.records, "month");
+  const sprints = sicTimelineRows(data.records, "sprint");
   return `
     ${renderSicKpis(data)}
     <div class="sic-analysis-grid">
@@ -14935,7 +14969,7 @@ function renderSicPerformanceView(data) {
             <p class="panel-subtitle">Participação de cada etapa do fluxo operacional</p>
           </div>
         </div>
-        ${barList(sicCountRows("status", 10, data.records), "valor", (value) => `${value} SIC${value === 1 ? "" : "s"}`)}
+        ${barList(sicCountRows("status", Infinity, data.records), "valor", (value) => `${value} SIC${value === 1 ? "" : "s"}`)}
       </section>
       <section class="panel sic-ranking-panel">
         <div class="panel-header">
@@ -14945,12 +14979,22 @@ function renderSicPerformanceView(data) {
             <p class="panel-subtitle">Distribuição da carteira operacional</p>
           </div>
         </div>
-        ${barList(sicCountRows("analista", 10, data.records), "valor", (value) => String(value))}
+        ${barList(sicCountRows("analista", Infinity, data.records), "valor", (value) => String(value))}
+      </section>
+    </div>
+    <div class="sic-analysis-grid">
+      <section class="panel sic-ranking-panel">
+        <div class="panel-header"><div><h2>SICs por mês</h2><p class="panel-subtitle">Volume de cards por mês de criação</p></div></div>
+        ${barList(months.map((row) => ({ ...row, valor: row.sics, drillField: "month", drillLabel: row.key })), "valor", (value) => String(value))}
+      </section>
+      <section class="panel sic-ranking-panel">
+        <div class="panel-header"><div><h2>SICs por sprint</h2><p class="panel-subtitle">Volume de cards por ciclo operacional</p></div></div>
+        ${barList(sprints.map((row) => ({ label: row.label, valor: row.sics, drillField: "sprint", drillLabel: row.key })), "valor", (value) => String(value))}
       </section>
     </div>
     <div class="sic-full-table-stack">
-      ${renderSicTablePanel("Obras com mais SICs", "Ranking por quantidade de cards", sicGroupedRecords(data.records, "nomeObra").slice(0, 50), "Obra", "nomeObra")}
-      ${renderSicTablePanel("SICs por tipologia", "Distribuição por tipo de unidade", sicGroupedRecords(data.records, "tipologia").slice(0, 30), "Tipologia", "tipologia")}
+      ${renderSicTablePanel("Obras com mais SICs", "Ranking por quantidade de cards", sicGroupedRecords(data.records, "nomeObra").sort((a, b) => b.sics - a.sics), "Obra", "nomeObra")}
+      ${renderSicTablePanel("SICs por tipologia", "Distribuição por tipo de unidade", sicGroupedRecords(data.records, "tipologia").sort((a, b) => b.sics - a.sics), "Tipologia", "tipologia")}
     </div>
   `;
 }
@@ -15014,13 +15058,13 @@ function openSicSliceDetailModal(field, label) {
     if (field === "sprint") {
       const rawSprint = cleanImportedText(record.sprint || "—");
       const sprintLabel = normalizeSearchText(rawSprint).includes("sprint") ? rawSprint : `Sprint ${rawSprint}`;
-      return sprintLabel === label;
+      return sprintLabel === label || rawSprint === label;
     }
-    return cleanImportedText(record[field]) === label;
+    return (cleanImportedText(record[field]) || "Não informado") === label;
   });
   const title = field === "month" ? (label === "sem-data" ? "Sem data" : dateText(`${label}-01`)) : label;
   const rows = sicSummaryRows(records);
-  const generatedValue = records.reduce((sum, record) => sum + (Number(record.valor) || 0), 0);
+  const generatedValue = records.filter((record) => record.statusId === "concluido").reduce((sum, record) => sum + (Number(record.valor) || 0), 0);
   const inFlow = records.filter((record) => !["concluido", "cancelado"].includes(record.statusId)).length;
   modalRoot.innerHTML = globalThis.SLT_CLOUD.cleanHTML(`
     <div class="modal-backdrop" data-action="close-modal">
@@ -15068,7 +15112,7 @@ function sicTimelineRows(records, mode) {
         : key;
     const current = map.get(key) || { key, label, valor: 0, sicIds: new Set() };
     current.valor += Math.abs(record.valor || 0);
-    current.sicIds.add(record.id);
+    current.sicIds.add(sicSummaryKey(record));
     map.set(key, current);
   });
   return [...map.values()]
@@ -15166,7 +15210,7 @@ function renderSicTablePanel(title, subtitle, rows, labelTitle, field = "") {
               <th>${labelTitle || "Categoria"}</th>
               <th class="numeric">Obras</th>
               <th class="numeric">SICs</th>
-              <th class="numeric">Custo</th>
+              <th class="numeric">Valor registrado</th>
             </tr>
           </thead>
           <tbody>
@@ -15206,7 +15250,7 @@ function renderSicHistoryPanel(rows) {
               <th>Obra</th>
               <th>Motivo</th>
               <th>Status</th>
-              <th class="numeric">Valor gerado</th>
+              <th class="numeric">Valor registrado</th>
               <th>Sprint / Analista</th>
               <th>Data de criação</th>
             </tr>
@@ -15215,7 +15259,6 @@ function renderSicHistoryPanel(rows) {
             ${
               rows.length
                 ? rows
-                    .slice(0, 250)
                     .map(
                       (sic) => `
                         <tr data-action="open-sic-detail" data-key="${escapeAttribute(sicSummaryKey(sic))}" role="button" tabindex="0">
@@ -15240,7 +15283,8 @@ function renderSicHistoryPanel(rows) {
 }
 
 function sicSummaryKey(sic) {
-  return `${sic.source}|${sic.id}|${sic.obra}|${sic.nomeObra}|${sic.movimento}`;
+  // Each operational card is one SIC; the displayed reference may be shared by historical cards.
+  return sic.cardId || sic.actionId || `${sic.source}|${sic.id}|${sic.obra}|${sic.nomeObra}|${sic.movimento}`;
 }
 
 function openSicDetailModal(key) {
@@ -15263,7 +15307,7 @@ function openSicDetailModal(key) {
             ${splitItem("Status", row.status || "—")}
             ${splitItem("Motivo", row.motivos?.join(", ") || row.motivo || "—")}
             ${splitItem("Analista", row.analista || "—")}
-            ${splitItem("Valor gerado", money(row.valor))}
+            ${splitItem("Valor registrado", row.hasRecordedValue ? money(row.valor) : "Não informado")}
           </div>
           ${renderSicRecordsTable(related)}
         </div>
