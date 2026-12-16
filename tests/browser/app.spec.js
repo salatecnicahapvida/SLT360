@@ -2458,6 +2458,82 @@ test('portfolio rows expose EV and work-detail actions',async({page})=>{
  await expect(page.locator('.ev-modal-card .ev-master-panel, .ev-modal-card .ev-area-panel, .ev-modal-card .ev-attachments')).toHaveCount(0);
  expect(b.errors).toEqual([]);
 });
+
+test('EV contract matrix groups Obras, contracts other lines and SICs individually, and excludes risk',async({page})=>{
+ const work=structuredClone(payload.state.works[0]);
+ work.id='contract-matrix-work';
+ work.nome='Obra matriz contratual';
+ work.codigoOriginal='MAT-CON';
+ work.chaveUnica='MAT-CON';
+ work.ev={
+  ...work.ev,
+  id:'contract-matrix-ev',
+  lines:[
+   {disciplinaId:'adequacoes-civis',valorOrcado:100,status:'Orçado'},
+   {disciplinaId:'estruturas',valorOrcado:50,status:'Orçado'},
+   {disciplinaId:'projetos-tecnicos',valorOrcado:40,status:'Orçado'},
+   {disciplinaId:'taxa-risco',valorOrcado:10,status:'Orçado'},
+   {disciplinaId:'sics',valorOrcado:20,status:'Orçado',sicDetails:[{id:'sic-contract-1',numeroSic:'SIC-01',lecomNumber:'1.400.001',titulo:'SIC contratável',valor:20,status:'Aprovado'}]},
+  ],
+ };
+ const b=await backend(page,'Admin',false,{workRecords:[work],demandRecords:[],evRecords:[]});await login(page);
+ await page.getByRole('button',{name:'Abrir Obras'}).click();
+ await page.locator('[data-view="portfolio"]').filter({visible:true}).first().click();
+ const row=page.locator('.portfolio-works-table tbody tr').filter({hasText:'Obra matriz contratual'});
+ await row.getByRole('button',{name:'Abrir EV',exact:true}).click();
+
+ const form=page.locator('#evForm');
+ await expect(form.locator('[data-ev-contract-summary]')).toContainText('EV da Sala Técnica × valores contratados');
+ await expect(form.locator('[data-ev-contract-technical-total]')).toHaveText('R$ 210,00');
+ const worksGroup=form.locator('[data-ev-group-body="CustosDaObra"]');
+ await expect(worksGroup.locator('[data-ev-contract-input]')).toHaveCount(1);
+ await expect(worksGroup.locator('.ev-line-row').filter({hasText:'Adequações Civis'})).toContainText('Incluído no total de Obra');
+ await expect(worksGroup.locator('.ev-line-row').filter({hasText:'Estruturas'})).toContainText('Incluído no total de Obra');
+ const riskRow=form.locator('.ev-line-row[data-discipline-id="taxa-risco"]');
+ await expect(riskRow).toContainText('Não contratável');
+ await expect(riskRow.locator('[data-ev-contract-input]')).toHaveCount(0);
+
+ await form.locator('[data-contract-target="works"]').fill('90,00');
+ await form.locator('[data-contract-target="line:projetos-tecnicos"]').fill('45,00');
+ await form.locator('[data-contract-target="sic:sic-contract-1"]').fill('18,00');
+ await expect(form.locator('[data-ev-contract-total]')).toHaveText('R$ 153,00');
+ await expect(form.locator('[data-ev-contract-open-balance]')).toHaveText('R$ 57,00');
+ await expect(form.locator('[data-ev-contract-alert-count]')).toHaveText('1');
+ await form.getByRole('button',{name:'Salvar EV',exact:true}).click();
+ await expect(page.locator('#toast')).toHaveText('Valores contratados salvos no banco');
+
+ const changes=b.requests.flatMap(request=>request.changes);
+ const contracts=changes.filter(change=>change.entity==='budget_contracts'&&change.document?.source==='ev-contract-matrix');
+ expect(contracts).toHaveLength(3);
+ expect(contracts.map(change=>[change.document.targetKey,Number(change.document.valor)]).sort()).toEqual([
+  ['line:projetos-tecnicos',45],
+  ['sic:sic-contract-1',18],
+  ['works',90],
+ ]);
+ expect(changes.some(change=>change.entity==='budget_estimate_versions')).toBe(false);
+
+ await page.reload({waitUntil:'domcontentloaded'});
+ await expect(page.getByRole('heading',{name:'Portfólio de Obras e EVs',exact:true})).toBeVisible();
+ await page.locator('.portfolio-works-table tbody tr').filter({hasText:'Obra matriz contratual'}).getByRole('button',{name:'Abrir EV',exact:true}).click();
+ await expect(page.locator('#evForm [data-contract-target="works"]')).toHaveValue('90,00');
+ await expect(page.locator('#evForm [data-contract-target="line:projetos-tecnicos"]')).toHaveValue('45,00');
+ await expect(page.locator('#evForm [data-contract-target="sic:sic-contract-1"]')).toHaveValue('18,00');
+ expect(b.errors).toEqual([]);
+});
+
+test('EV contract values are read-only outside the Admin profile during the layout phase',async({page})=>{
+ const b=await backend(page,'Analista',false,{analystCanWrite:true});await login(page);
+ await page.getByRole('button',{name:'Abrir Obras'}).click();
+ await page.locator('[data-view="portfolio"]').filter({visible:true}).first().click();
+ await page.locator('.portfolio-works-table tbody tr').filter({hasText:/Obra de Teste/i}).getByRole('button',{name:'Abrir EV',exact:true}).click();
+ const form=page.locator('#evForm');
+ await expect(form.locator('.ev-contract-readonly')).toContainText('somente administradores');
+ await expect(form.locator('[data-ev-contract-input]')).not.toHaveCount(0);
+ const inputs=form.locator('[data-ev-contract-input]');
+ const count=await inputs.count();
+ for(let index=0;index<count;index+=1)await expect(inputs.nth(index)).toHaveAttribute('readonly','');
+ expect(b.errors).toEqual([]);
+});
 test('historical EV opened from Portfolio persists after save and reload',async({page})=>{
  const historical={
   id:'evh-detached-save',

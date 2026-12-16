@@ -9998,6 +9998,63 @@ button.analyst-chip {
   gap: 12px;
 }
 
+.ev-contract-panel {
+  display: grid;
+  gap: 14px;
+  border: 1px solid #b9d8f8;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #f7fbff 0%, #edf6ff 100%);
+  padding: 16px;
+}
+
+.ev-contract-panel-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.ev-contract-panel-heading h3 {
+  margin: 4px 0 0;
+  color: var(--navy);
+}
+
+.ev-contract-panel-heading p {
+  max-width: 850px;
+  margin: 7px 0 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.ev-contract-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.ev-contract-kpis .mini-metric {
+  min-height: 70px;
+  border: 1px solid rgba(0, 92, 169, 0.14);
+  background: #fff;
+}
+
+.ev-contract-kpis .mini-metric.is-alert {
+  border-color: #f1a18f;
+  background: #fff2ef;
+}
+
+.ev-contract-kpis .mini-metric.is-alert small,
+.ev-contract-kpis .mini-metric.is-alert strong {
+  color: #b42318;
+}
+
+.ev-contract-readonly {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
 .ev-area-panel {
   display: grid;
   gap: 12px;
@@ -10041,6 +10098,10 @@ button.analyst-chip {
   border-radius: 8px;
 }
 
+.ev-editor-table table {
+  min-width: 1260px;
+}
+
 .ev-section-row td {
   background: #f3f7fc;
   color: var(--blue);
@@ -10068,6 +10129,91 @@ button.analyst-chip {
   font-size: 0.88rem;
   letter-spacing: 0;
   text-transform: none;
+}
+
+.ev-section-contract {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin-left: auto;
+  color: var(--muted);
+  text-transform: none;
+}
+
+.ev-section-contract > small {
+  font-size: 0.68rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.ev-section-contract > strong {
+  color: var(--navy);
+  font-size: 0.88rem;
+}
+
+.ev-contract-cell {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  min-width: 150px;
+}
+
+.ev-contract-input {
+  width: 146px;
+  min-height: 34px;
+  border: 1px solid #8ebce8;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--navy);
+  padding: 0 10px;
+  outline: none;
+  text-align: right;
+  font-weight: 850;
+}
+
+.ev-contract-input:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(47, 95, 224, 0.14);
+}
+
+.ev-contract-input[readonly] {
+  border-color: var(--line);
+  background: #f3f6f9;
+  color: #64748b;
+}
+
+.ev-contract-input.is-disabled {
+  opacity: 0.65;
+}
+
+.ev-contract-cell small {
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.ev-contract-cell small.is-over {
+  color: #b42318;
+}
+
+.ev-contract-cell small.is-balanced {
+  color: var(--green);
+}
+
+.ev-contract-inherited,
+.ev-contract-not-applicable {
+  display: inline-block;
+  max-width: 150px;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 800;
+  line-height: 1.3;
+  text-align: right;
+}
+
+.ev-contract-not-applicable {
+  color: #8b5e00;
 }
 
 .ev-add-line-action {
@@ -14317,6 +14463,14 @@ button.analyst-chip {
     grid-template-columns: 1fr;
   }
 
+  .ev-contract-panel-heading {
+    display: grid;
+  }
+
+  .ev-contract-kpis {
+    grid-template-columns: repeat(2, minmax(150px, 1fr));
+  }
+
   .ev-header-areas {
     justify-content: flex-start;
     min-width: 0;
@@ -14334,6 +14488,10 @@ button.analyst-chip {
   }
 
   .ev-top-kpis.ev-top-kpis--two-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .ev-contract-kpis {
     grid-template-columns: 1fr;
   }
 }
