@@ -395,3 +395,22 @@
     .obra-card-fin { grid-template-columns:1fr; }
     .fin-item.full { grid-column:auto; }
   }
+
+/* Coerência visual com o Estudo de SICs. Componente isolado em Shadow DOM. */
+:host {--azul:#173852;--azul-medio:#234861;--azul-claro:#397ca8;--azul-suave:#edf4f8;--laranja:#b97620;--verde:#087b68;--vermelho:#a24a49;--cinza-bg:#f3f7fa;--cinza-borda:#dce5ee;--texto:#173852;--texto-suave:#607589;font-family:inherit;}
+header {background:#173852;padding:16px 20px;box-shadow:none;}
+header h1 {font-size:17px;letter-spacing:0;}
+header .badge {background:#ffffff20;border:1px solid #ffffff38;border-radius:7px;}
+.container {padding:16px;background:#f3f7fa;}
+.month-filter-bar,.kpi-card,.table-card,.cards-shell {border:1px solid var(--cinza-borda);box-shadow:0 3px 14px #17385208;border-radius:12px;}
+.kpi-card {border-top:3px solid var(--azul-claro);border-left:1px solid var(--cinza-borda);padding:15px 17px;min-width:0;}
+.kpi-card.laranja {border-top-color:var(--laranja);border-left-color:var(--cinza-borda);}
+.kpi-card.verde {border-top-color:var(--verde);border-left-color:var(--cinza-borda);}
+.kpi-card.vermelho {border-top-color:var(--vermelho);border-left-color:var(--cinza-borda);}
+.kpi-value {font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.cards-shell {padding:16px;background:#fff;}
+.section-title {border-bottom:1px solid var(--cinza-borda);}
+.obra-card {box-shadow:0 3px 12px #1738520a;border-radius:10px;border-color:var(--cinza-borda);}
+.obra-card::before {height:3px;background:var(--azul-claro);}
+.foot {color:var(--texto-suave);}
+@media(max-width:720px){.container{padding:12px;}.kpi-grid{grid-template-columns:repeat(auto-fit,minmax(140px,1fr));}.obra-cards-grid{grid-template-columns:1fr;}}
