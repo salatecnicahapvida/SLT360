@@ -8928,10 +8928,12 @@ async function deleteEVRecordEverywhere(recordId) {
   showToast(`EV ${record.code || record.project} excluído. A obra foi mantida como Sem EV.`);
 }
 
+const sltINCCMonthLabels = Object.freeze(["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]);
 const sltINCCData = Object.freeze({
-  latestLabel: "ago/2026",
+  get latestLabel() { return `${sltINCCMonthLabels[this.monthly2026.length - 1]}/2026`; },
   annualRates: { 2021: 14.03, 2022: 9.40, 2023: 3.32, 2024: 6.34, 2025: 6.10 },
-  monthly2026: [0.63, 0.34, 0.36, 1.04, 0.77, 0.85, 0.62, 0.85],
+  // FGV IBRE, INCC-M 2026: https://portal.fgv.br/noticias/incc-m-2026
+  monthly2026: Object.freeze([0.63, 0.34, 0.36, 1.04, 0.77, 0.85, 0.62, 0.85, 0.25, 0.35, 0.30]),
   sourceUrl: "https://portal.fgv.br/especiais/incc-m-resultados",
   sourceLabel: "FGV IBRE · INCC-M Resultados",
 });
@@ -8964,7 +8966,7 @@ function renderSLTCalculator() {
       <div class="slt-calculator-layout">
         <div class="slt-calculator-form">
           <label class="field"><span>Valor original</span><input data-slt-incc-value inputmode="decimal" value="${currencyInputValue(sltINCCCalculator.value)}" placeholder="R$ 0,00" /></label>
-          <label class="field"><span>Competência-base do EV</span><select data-slt-incc-period>${[2020,2021,2022,2023,2024,2025].map((year) => ({ value: `${year}-12`, label: `dez/${year}` })).concat([1,2,3,4,5,6,7,8].map((month) => ({ value: `2026-${String(month).padStart(2,"0")}`, label: `${["jan","fev","mar","abr","mai","jun","jul","ago"][month-1]}/2026` }))).map((period) => `<option value="${period.value}" ${period.value === sltINCCCalculator.basePeriod ? "selected" : ""}>${period.label}</option>`).join("")}</select></label>
+          <label class="field"><span>Competência-base do EV</span><select data-slt-incc-period>${[2020,2021,2022,2023,2024,2025].map((year) => ({ value: `${year}-12`, label: `dez/${year}` })).concat(sltINCCData.monthly2026.map((_, index) => ({ value: `2026-${String(index + 1).padStart(2,"0")}`, label: `${sltINCCMonthLabels[index]}/2026` }))).map((period) => `<option value="${period.value}" ${period.value === sltINCCCalculator.basePeriod ? "selected" : ""}>${period.label}</option>`).join("")}</select></label>
           <div class="slt-calculator-method"><strong>Metodologia</strong><span>Valor atualizado = valor original × fator INCC composto</span><small>Estimativa gerencial. Não substitui cláusula contratual, índice regional ou parecer financeiro.</small></div>
         </div>
         <div class="slt-calculator-results" data-slt-incc-results>
@@ -8992,7 +8994,7 @@ function loadUnifiedEVIntoINCC(recordId) {
   if (!record) return;
   const recordYear = Number(record.year) || 2025;
   const dateMonth = Number(String(record.date || "").slice(5, 7)) || 12;
-  const basePeriod = recordYear >= 2026 ? `2026-${String(Math.min(dateMonth, 8)).padStart(2, "0")}` : `${Math.max(2020, Math.min(recordYear, 2025))}-12`;
+  const basePeriod = recordYear >= 2026 ? `2026-${String(Math.min(dateMonth, sltINCCData.monthly2026.length)).padStart(2, "0")}` : `${Math.max(2020, Math.min(recordYear, 2025))}-12`;
   sltINCCCalculator = { value: Number(record.total || 0), basePeriod };
   closeModal();
   render();
