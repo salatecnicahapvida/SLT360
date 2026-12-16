@@ -1661,8 +1661,153 @@ function aditivadoByDiscipline(workId, disciplineId) {
 function contratadoByDiscipline(workId, disciplineId) {
   const canonicalId = canonicalDisciplineId(disciplineId);
   return state.contracts
-    .filter((contract) => contract.obraId === workId && canonicalDisciplineId(contract.disciplinaId) === canonicalId)
+    .filter(
+      (contract) =>
+        contract.obraId === workId
+        && contract.source !== "ev-contract-matrix"
+        && canonicalDisciplineId(contract.disciplinaId) === canonicalId
+    )
     .reduce((total, contract) => total + contract.valor, 0);
+}
+
+const EV_CONTRACT_SOURCE = "ev-contract-matrix";
+
+function canEditEVContractValues() {
+  return activeRole() === "Admin" && globalThis.SLT_CLOUD.canWrite("works");
+}
+
+function evContractTargetKey(scope, id = "") {
+  return scope === "works" ? "works" : `${scope}:${String(id)}`;
+}
+
+function evContractRecordId(workId, targetKey) {
+  const seed = `${workId}|${targetKey}`;
+  let hash = 2166136261;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  const safeWork = String(workId || "obra").replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 56);
+  return `EVCON-${safeWork}-${(hash >>> 0).toString(36)}`;
+}
+
+function evContractMatrixRecord(workId, targetKey) {
+  return arrayOrFallback(state.contracts).find(
+    (contract) =>
+      contract.obraId === workId
+      && contract.source === EV_CONTRACT_SOURCE
+      && contract.targetKey === targetKey
+  );
+}
+
+function legacyEVContractAmount(work, targetKey) {
+  const contracts = arrayOrFallback(state.contracts).filter(
+    (contract) => contract.obraId === work.id && contract.source !== EV_CONTRACT_SOURCE
+  );
+  if (targetKey === "works") {
+    const workDisciplineIds = new Set(
+      arrayOrFallback(work.ev?.lines)
+        .filter((line) => evLineCategory(line) === "CustosDaObra")
+        .map((line) => canonicalDisciplineId(line.disciplinaId))
+    );
+    const matching = contracts.filter((contract) => workDisciplineIds.has(canonicalDisciplineId(contract.disciplinaId)));
+    return matching.length ? matching.reduce((sum, contract) => sum + Number(contract.valor || 0), 0) : null;
+  }
+  if (targetKey.startsWith("line:")) {
+    const disciplineId = canonicalDisciplineId(targetKey.slice(5));
+    const matching = contracts.filter(
+      (contract) => canonicalDisciplineId(contract.disciplinaId) === disciplineId
+    );
+    return matching.length ? matching.reduce((sum, contract) => sum + Number(contract.valor || 0), 0) : null;
+  }
+  if (targetKey.startsWith("sic:")) {
+    const sicId = targetKey.slice(4);
+    const matching = contracts.filter(
+      (contract) => String(contract.sicId || "") === sicId || String(contract.targetKey || "") === targetKey
+    );
+    return matching.length ? matching.reduce((sum, contract) => sum + Number(contract.valor || 0), 0) : null;
+  }
+  return null;
+}
+
+function evContractAmount(work, targetKey) {
+  const matrixRecord = evContractMatrixRecord(work.id, targetKey);
+  if (matrixRecord) return Number(matrixRecord.valor || 0);
+  return legacyEVContractAmount(work, targetKey);
+}
+
+function evContractInputMarkup(work, { targetKey, label, group, technicalValue, disabled = false }) {
+  const amount = evContractAmount(work, targetKey);
+  const editable = canEditEVContractValues() && !disabled;
+  return `
+    <div class="ev-contract-cell" data-ev-contract-target="${escapeAttribute(targetKey)}" data-ev-contract-group="${escapeAttribute(group)}" data-ev-contract-technical="${Number(technicalValue || 0)}">
+      <input class="ev-contract-input" data-ev-contract-input data-contract-target="${escapeAttribute(targetKey)}" data-contract-label="${escapeAttribute(label)}" data-contract-group="${escapeAttribute(group)}" inputmode="decimal" value="${amount === null ? "" : currencyInputValue(amount)}" placeholder="Não informado" aria-label="Valor contratado de ${escapeAttribute(label)}" ${editable ? "" : "readonly"} />
+      <small data-ev-contract-difference>${amount === null ? "Aguardando Suprimentos" : `Saldo ${money(Number(technicalValue || 0) - amount)}`}</small>
+    </div>
+  `;
+}
+
+function evContractDraftFromForm(form) {
+  return [...(form?.querySelectorAll("[data-ev-contract-input]") || [])].map((input) => ({
+    targetKey: input.dataset.contractTarget,
+    label: input.dataset.contractLabel || input.dataset.contractTarget,
+    group: input.dataset.contractGroup || "OutrasCategorias",
+    informed: String(input.value || "").trim() !== "",
+    amount: parseCurrency(input.value),
+  }));
+}
+
+function evContractDraftChanged(work, draft) {
+  const draftKeys = new Set(draft.map((item) => item.targetKey));
+  const hasOrphan = arrayOrFallback(state.contracts).some(
+    (contract) =>
+      contract.obraId === work.id
+      && contract.source === EV_CONTRACT_SOURCE
+      && !draftKeys.has(contract.targetKey)
+  );
+  return hasOrphan || draft.some((item) => {
+    const existing = evContractMatrixRecord(work.id, item.targetKey);
+    if (!item.informed) return Boolean(existing);
+    if (existing) return Math.abs(Number(existing.valor || 0) - item.amount) > 0.004;
+    const legacyAmount = legacyEVContractAmount(work, item.targetKey);
+    return legacyAmount === null || Math.abs(Number(legacyAmount) - item.amount) > 0.004;
+  });
+}
+
+function applyEVContractDraft(work, draft) {
+  const targetKeys = new Set(draft.map((item) => item.targetKey));
+  state.contracts = arrayOrFallback(state.contracts).filter(
+    (contract) =>
+      !(
+        contract.obraId === work.id
+        && contract.source === EV_CONTRACT_SOURCE
+        && (
+          !targetKeys.has(contract.targetKey)
+          || !draft.find((item) => item.targetKey === contract.targetKey)?.informed
+        )
+      )
+  );
+  draft.filter((item) => item.informed).forEach((item) => {
+    const existing = evContractMatrixRecord(work.id, item.targetKey);
+    const legacyAmount = existing ? null : legacyEVContractAmount(work, item.targetKey);
+    if (!existing && legacyAmount !== null && Math.abs(Number(legacyAmount) - item.amount) <= 0.004) return;
+    const record = existing || {
+      id: evContractRecordId(work.id, item.targetKey),
+      obraId: work.id,
+      fornecedorId: "",
+      disciplinaId: item.targetKey === "works" ? "obras-total" : item.targetKey.replace(/^(line|sic):/, ""),
+      numeroContrato: "",
+      data: todayISO(),
+      source: EV_CONTRACT_SOURCE,
+      targetKey: item.targetKey,
+    };
+    record.valor = item.amount;
+    record.targetLabel = item.label;
+    record.targetGroup = item.group;
+    record.updatedAt = new Date().toISOString();
+    record.updatedBy = currentUser()?.nome || currentUser()?.email || "Admin SLT360";
+    if (!existing) state.contracts.push(record);
+  });
 }
 
 function lineTotals(work, line) {
@@ -2110,8 +2255,20 @@ function overdueDemands() {
 }
 
 function workContractsValue(work) {
-  return (state.contracts || [])
-    .filter((contract) => contract.obraId === work.id || contract.workId === work.id)
+  const linked = (state.contracts || []).filter(
+    (contract) => contract.obraId === work.id || contract.workId === work.id
+  );
+  const matrix = linked.filter((contract) => contract.source === EV_CONTRACT_SOURCE);
+  const overrideKeys = new Set(matrix.map((contract) => contract.targetKey));
+  const legacy = linked.filter((contract) => {
+    if (contract.source === EV_CONTRACT_SOURCE) return false;
+    const disciplineId = canonicalDisciplineId(contract.disciplinaId);
+    if (overrideKeys.has("works") && disciplineById(disciplineId).categoria === "CustosDaObra") return false;
+    if (overrideKeys.has(evContractTargetKey("line", disciplineId))) return false;
+    if (contract.sicId && overrideKeys.has(evContractTargetKey("sic", contract.sicId))) return false;
+    return true;
+  });
+  return [...matrix, ...legacy]
     .reduce((sum, contract) => sum + Number(contract.valor || contract.value || contract.amount || 0), 0);
 }
 
@@ -9091,7 +9248,9 @@ function openEVModal(workId, { completionDemandId = "" } = {}) {
       </article>
     </div>
   `);
-  applyDefaultEVZeroLineVisibility(modalRoot.querySelector("#evForm"));
+  const evForm = modalRoot.querySelector("#evForm");
+  applyDefaultEVZeroLineVisibility(evForm);
+  updateEVContractSummary(evForm);
 }
 
 function miniMetric(label, value, modifier = "") {
@@ -9100,6 +9259,43 @@ function miniMetric(label, value, modifier = "") {
       <small>${label}</small>
       <strong>${value}</strong>
     </article>
+  `;
+}
+
+function evSicContractKey(rawItem) {
+  const item = evSicDetailViewModel(rawItem);
+  const targetId = item.id || item.lecomNumber || item.numeroSic || normalizeSearchText(sicDisplayTitle(item)).replace(/\s+/g, "-");
+  return evContractTargetKey("sic", targetId || "sem-referencia");
+}
+
+function evContractSummaryMarkup(work, targets) {
+  const amounts = targets
+    .map((target) => ({ ...target, amount: evContractAmount(work, target.targetKey) }))
+    .filter((target) => Math.abs(Number(target.technicalValue || 0)) > 0.004 || target.amount !== null);
+  const totalTechnical = amounts.reduce((sum, target) => sum + Number(target.technicalValue || 0), 0);
+  const totalContracted = amounts.reduce((sum, target) => sum + Number(target.amount ?? 0), 0);
+  const informed = amounts.filter((target) => target.amount !== null).length;
+  const overBudget = amounts.filter(
+    (target) => target.amount !== null && Number(target.amount) - Number(target.technicalValue || 0) > 0.004
+  ).length;
+  return `
+    <section class="ev-contract-panel" data-ev-contract-summary>
+      <div class="ev-contract-panel-heading">
+        <div>
+          <span class="eyebrow">Contratação · Suprimentos</span>
+          <h3>EV da Sala Técnica × valores contratados</h3>
+          <p>A linha <strong>Obra</strong> é contratada pelo total do grupo. As demais categorias e cada SIC são controladas linha a linha. A taxa de risco não entra na contratação.</p>
+        </div>
+        <span class="status-pill" data-status="${overBudget ? "Pendente" : amounts.length && informed === amounts.length ? "Completo" : "Incompleto"}" data-ev-contract-status>${overBudget ? `${overBudget} acima do EV` : !amounts.length ? "Aguardando linhas do EV" : informed === amounts.length ? "Contratação preenchida" : `${informed} de ${amounts.length} preenchidos`}</span>
+      </div>
+      <div class="ev-contract-kpis">
+        <article class="mini-metric"><small>EV contratável</small><strong data-ev-contract-technical-total>${money(totalTechnical)}</strong></article>
+        <article class="mini-metric"><small>Total contratado</small><strong data-ev-contract-total>${money(totalContracted)}</strong></article>
+        <article class="mini-metric ${totalTechnical - totalContracted < -0.004 ? "is-alert" : ""}" data-ev-contract-balance-card><small>Saldo a contratar</small><strong data-ev-contract-open-balance>${money(totalTechnical - totalContracted)}</strong></article>
+        <article class="mini-metric ${overBudget ? "is-alert" : ""}" data-ev-contract-alert-card><small>Linhas acima do EV</small><strong data-ev-contract-alert-count>${overBudget}</strong></article>
+      </div>
+      ${canEditEVContractValues() ? "" : `<p class="ev-contract-readonly">Consulta disponível. Nesta etapa, somente administradores podem alterar os valores contratados.</p>`}
+    </section>
   `;
 }
 
@@ -9180,6 +9376,34 @@ function renderEVStandardStructure(work, completionDemandId = "") {
       .reduce((sum, row) => sum + row.value, 0) +
     (category === "Sics" ? postedSicTotal : 0);
 
+  const contractTargets = [
+    {
+      targetKey: evContractTargetKey("works"),
+      label: "Obra",
+      group: "CustosDaObra",
+      technicalValue: groupTotal("CustosDaObra"),
+    },
+    ...rows
+      .filter(
+        (row) =>
+          row.category !== "CustosDaObra"
+          && !isRiskLine({ disciplinaId: row.discipline.id })
+          && row.status !== "Não se aplica"
+      )
+      .map((row) => ({
+        targetKey: evContractTargetKey("line", row.discipline.id),
+        label: row.discipline.nome,
+        group: row.category,
+        technicalValue: row.value,
+      })),
+    ...displaySics.map((item) => ({
+      targetKey: evSicContractKey(item),
+      label: sicDisplayReference(item),
+      group: "Sics",
+      technicalValue: Number(item.valor || 0),
+    })),
+  ];
+
   const renderRows = (category) =>
     rows
       .filter((row) => row.category === category)
@@ -9201,6 +9425,7 @@ function renderEVStandardStructure(work, completionDemandId = "") {
       <section class="ev-deviation-panel" data-ev-deviation-panel>
         ${evHistoricalDeviationMarkup(work, valuesByDiscipline, baseTotalNoRisk)}
       </section>
+      ${evContractSummaryMarkup(work, contractTargets)}
       <div class="ev-editor-toolbar">
         <button class="secondary-action compact-action" type="button" data-action="toggle-ev-zero-lines" data-hidden="true" aria-pressed="true">
           Exibir vazios
@@ -9212,7 +9437,8 @@ function renderEVStandardStructure(work, completionDemandId = "") {
             <tr>
               <th>Item</th>
               <th>Descrição</th>
-              <th class="numeric">Valor</th>
+              <th class="numeric">Valor Sala Técnica</th>
+              <th class="numeric">Valor contratado</th>
               <th class="numeric">%</th>
               <th>Status</th>
               <th class="numeric">R$/m²</th>
@@ -9221,7 +9447,7 @@ function renderEVStandardStructure(work, completionDemandId = "") {
           </thead>
           ${groups.map((group) => `
             <tbody data-ev-group-body="${group.id}">
-              ${renderEVGroupHeader(group.id, group.label, groupTotal(group.id))}
+              ${renderEVGroupHeader(work, group.id, group.label, groupTotal(group.id), contractTargets)}
               ${group.id === "Sics" ? displaySics.map((item) => renderEVPostedSicRow(work, item, baseTotal)).join("") : ""}
               ${renderRows(group.id)}
             </tbody>
@@ -9230,6 +9456,7 @@ function renderEVStandardStructure(work, completionDemandId = "") {
             <tr class="ev-total-row">
               <td colspan="2"><strong>Total Geral</strong></td>
               <td class="numeric"><strong data-ev-grand-total>${money(baseTotal)}</strong></td>
+              <td class="numeric"><strong data-ev-contract-grand-total>${money(contractTargets.reduce((sum, target) => sum + Number(evContractAmount(work, target.targetKey) ?? 0), 0))}</strong></td>
               <td class="numeric"><strong data-ev-grand-percent>${baseTotal ? "100,00%" : "—"}</strong></td>
               <td></td>
               <td class="numeric"><strong data-ev-grand-unit>${work.areaEquivalente && baseTotal ? money(baseTotal / work.areaEquivalente) : "—"}</strong></td>
@@ -9238,6 +9465,7 @@ function renderEVStandardStructure(work, completionDemandId = "") {
             <tr class="ev-total-row is-secondary">
               <td colspan="2"><strong>Total Geral (Sem Taxa de Risco)</strong></td>
               <td class="numeric"><strong data-ev-grand-no-risk>${money(baseTotalNoRisk)}</strong></td>
+              <td class="numeric"><strong data-ev-contract-grand-total-secondary>${money(contractTargets.reduce((sum, target) => sum + Number(evContractAmount(work, target.targetKey) ?? 0), 0))}</strong></td>
               <td class="numeric"><strong data-ev-grand-no-risk-percent>${baseTotal ? `${number((baseTotalNoRisk / baseTotal) * 100, 2)}%` : "—"}</strong></td>
               <td></td>
               <td class="numeric"><strong data-ev-grand-no-risk-unit>${work.areaEquivalente && baseTotalNoRisk ? money(baseTotalNoRisk / work.areaEquivalente) : "—"}</strong></td>
@@ -9258,12 +9486,28 @@ function renderEVStandardStructure(work, completionDemandId = "") {
   `;
 }
 
-function renderEVGroupHeader(category, label, total) {
+function renderEVGroupHeader(work, category, label, total, contractTargets = []) {
+  const groupTargets = contractTargets.filter((target) => target.group === category);
+  const contractedTotal = groupTargets.reduce(
+    (sum, target) => sum + Number(evContractAmount(work, target.targetKey) ?? 0),
+    0
+  );
   return `
     <tr class="ev-section-row" data-ev-group-header="${category}">
-      <td colspan="7">
+      <td colspan="8">
         <div class="ev-section-heading">
           <span>${label}<strong data-ev-group-total="${category}">${money(total)}</strong></span>
+          <div class="ev-section-contract">
+            <small>Contratado</small>
+            ${category === "CustosDaObra"
+              ? evContractInputMarkup(work, {
+                  targetKey: evContractTargetKey("works"),
+                  label: "Obra",
+                  group: category,
+                  technicalValue: total,
+                })
+              : `<strong data-ev-contract-group-total="${category}">${money(contractedTotal)}</strong>`}
+          </div>
           <button class="ghost-button compact-action ev-add-line-action" type="button" data-action="add-ev-local-line" data-category="${category}">+ Nova linha</button>
         </div>
       </td>
@@ -9280,6 +9524,17 @@ function renderEVGroupedEditableRow(work, row, baseTotal, { hideEmpty = true, ex
   const unitCost = work.areaEquivalente && !isNA ? value / work.areaEquivalente : 0;
   const hideRow = hideEmpty && Math.abs(value) < 0.000001;
   const localName = local ? String(line?.localName || "") : discipline.nome;
+  const contractCell = category === "CustosDaObra"
+    ? `<span class="ev-contract-inherited">Incluído no total de Obra</span>`
+    : isRiskLine({ disciplinaId: discipline.id })
+      ? `<span class="ev-contract-not-applicable">Não contratável</span>`
+      : evContractInputMarkup(work, {
+          targetKey: evContractTargetKey("line", discipline.id),
+          label: localName,
+          group: category,
+          technicalValue: value,
+          disabled: isNA,
+        });
   return `
     <tr class="ev-line-row ev-zero-toggle-row ${isNA ? "is-not-applicable" : ""}" data-discipline-id="${escapeAttribute(discipline.id)}" data-ev-group="${category}" data-local-line="${local ? "true" : "false"}" data-existing-local="${local && existingLocal ? "true" : "false"}" ${hideRow ? "hidden" : ""}>
       <td>${local ? `<span class="ev-local-chip">Local</span>` : discipline.posicao}</td>
@@ -9291,6 +9546,7 @@ function renderEVGroupedEditableRow(work, row, baseTotal, { hideEmpty = true, ex
       <td class="numeric">
         <input class="ev-value-input" name="evValue_${escapeAttribute(discipline.id)}" inputmode="decimal" value="${currencyInputValue(value)}" ${isNA ? "disabled" : ""} />
       </td>
+      <td class="numeric">${contractCell}</td>
       <td class="numeric" data-ev-row-percent>${isNA ? "–" : `${number(percent, 2)}%`}</td>
       <td>
         <select class="ev-status-select" name="evStatus_${escapeAttribute(discipline.id)}" data-status="${status}">
@@ -9328,6 +9584,7 @@ function renderEVPostedSicRow(work, rawItem, baseTotal) {
         <td class="numeric">
           <input class="ev-value-input ev-legacy-sic-value" data-ev-legacy-sic-value inputmode="decimal" value="${currencyInputValue(value)}" aria-label="Valor da SIC histórica" />
         </td>
+        <td class="numeric">${evContractInputMarkup(work, { targetKey: evSicContractKey(item), label: sicDisplayReference(item), group: "Sics", technicalValue: value })}</td>
         <td class="numeric" data-ev-row-percent>${baseTotal ? `${number(percent, 2)}%` : "—"}</td>
         <td><span class="status-pill" data-status="Histórico">Histórico</span></td>
         <td class="numeric" data-ev-row-unit>${unitCost ? money(unitCost) : "–"}</td>
@@ -9344,6 +9601,7 @@ function renderEVPostedSicRow(work, rawItem, baseTotal) {
         ${item.riskExceeded ? `<small class="ev-sic-risk-warning">Alerta: valor da SIC maior que o risco disponível (${money(item.riskAvailable)}). Excesso: ${money(item.riskExcess)}.</small>` : ""}
       </td>
       <td class="numeric"><strong>${money(value)}</strong></td>
+      <td class="numeric">${evContractInputMarkup(work, { targetKey: evSicContractKey(item), label: sicDisplayReference(item), group: "Sics", technicalValue: value })}</td>
       <td class="numeric" data-ev-row-percent>${baseTotal ? `${number(percent, 2)}%` : "—"}</td>
       <td><span class="status-pill" data-status="${escapeAttribute(item.status || "Aprovado")}">${escapeAttribute(item.status || "Aprovado")}</span></td>
       <td class="numeric" data-ev-row-unit>${unitCost ? money(unitCost) : "–"}</td>
@@ -9371,6 +9629,86 @@ function evFormTotals(form) {
 
   const total = Object.values(groups).reduce((sum, value) => sum + Number(value || 0), 0);
   return { groups, total, totalNoRisk: total - risk, risk };
+}
+
+function updateEVContractSummary(form, totals = evFormTotals(form)) {
+  if (!form) return;
+  const groupContracted = { CustosDaObra: 0, OutrasCategorias: 0, Sics: 0 };
+  let technicalTotal = 0;
+  let contractedTotal = 0;
+  let informed = 0;
+  let targetCount = 0;
+  let overBudget = 0;
+
+  form.querySelectorAll("[data-ev-contract-target]").forEach((cell) => {
+    const input = cell.querySelector("[data-ev-contract-input]");
+    if (!input) return;
+    const targetKey = input.dataset.contractTarget || "";
+    const group = input.dataset.contractGroup || "OutrasCategorias";
+    const row = cell.closest(".ev-line-row, .ev-sic-posted-row");
+    const rowStatus = row?.querySelector(".ev-status-select")?.value || "Orçado";
+    const isNotApplicable = rowStatus === "Não se aplica";
+    let technicalValue = Number(cell.dataset.evContractTechnical || 0);
+    if (targetKey === "works") technicalValue = Number(totals.groups.CustosDaObra || 0);
+    else if (row?.classList.contains("ev-line-row")) {
+      technicalValue = isNotApplicable ? 0 : parseCurrency(row.querySelector(".ev-value-input")?.value);
+    } else if (row?.classList.contains("ev-sic-posted-row")) {
+      technicalValue = row.querySelector("[data-ev-legacy-sic-value]")
+        ? parseCurrency(row.querySelector("[data-ev-legacy-sic-value]").value)
+        : Number(row.dataset.evStaticValue || 0);
+    }
+    cell.dataset.evContractTechnical = String(technicalValue);
+    input.readOnly = !canEditEVContractValues() || isNotApplicable;
+    input.classList.toggle("is-disabled", isNotApplicable);
+
+    const hasAmount = String(input.value || "").trim() !== "";
+    const amount = hasAmount ? parseCurrency(input.value) : 0;
+    if (isNotApplicable || (!hasAmount && Math.abs(technicalValue) <= 0.004)) return;
+    targetCount += 1;
+    technicalTotal += technicalValue;
+    if (hasAmount) {
+      informed += 1;
+      contractedTotal += amount;
+      groupContracted[group] = (groupContracted[group] || 0) + amount;
+      if (amount - technicalValue > 0.004) overBudget += 1;
+    }
+    const difference = cell.querySelector("[data-ev-contract-difference]");
+    if (difference) {
+      difference.textContent = hasAmount ? `Saldo ${money(technicalValue - amount)}` : "Aguardando Suprimentos";
+      difference.classList.toggle("is-over", hasAmount && amount - technicalValue > 0.004);
+      difference.classList.toggle("is-balanced", hasAmount && Math.abs(technicalValue - amount) <= 0.004);
+    }
+  });
+
+  Object.entries(groupContracted).forEach(([group, value]) => {
+    const target = form.querySelector(`[data-ev-contract-group-total="${group}"]`);
+    if (target) target.textContent = money(value);
+  });
+  const setText = (selector, value) => {
+    const target = form.querySelector(selector);
+    if (target) target.textContent = value;
+  };
+  setText("[data-ev-contract-technical-total]", money(technicalTotal));
+  setText("[data-ev-contract-total]", money(contractedTotal));
+  setText("[data-ev-contract-open-balance]", money(technicalTotal - contractedTotal));
+  setText("[data-ev-contract-alert-count]", String(overBudget));
+  setText("[data-ev-contract-grand-total]", money(contractedTotal));
+  setText("[data-ev-contract-grand-total-secondary]", money(contractedTotal));
+  const balanceCard = form.querySelector("[data-ev-contract-balance-card]");
+  balanceCard?.classList.toggle("is-alert", technicalTotal - contractedTotal < -0.004);
+  const alertCard = form.querySelector("[data-ev-contract-alert-card]");
+  alertCard?.classList.toggle("is-alert", overBudget > 0);
+  const status = form.querySelector("[data-ev-contract-status]");
+  if (status) {
+    status.textContent = overBudget
+      ? `${overBudget} acima do EV`
+      : !targetCount
+        ? "Aguardando linhas do EV"
+        : informed === targetCount
+        ? "Contratação preenchida"
+        : `${informed} de ${targetCount} preenchidos`;
+    status.dataset.status = overBudget ? "Pendente" : targetCount && informed === targetCount ? "Completo" : "Incompleto";
+  }
 }
 
 function updateEVGroupTotals(form) {
@@ -9426,6 +9764,7 @@ function updateEVGroupTotals(form) {
   });
 
   form.dataset.evTotalNoRisk = String(totals.totalNoRisk);
+  updateEVContractSummary(form, totals);
   return totals;
 }
 
@@ -15357,6 +15696,7 @@ function renderSuppliers() {
           </thead>
           <tbody>
             ${state.contracts
+              .filter((contract) => contract.source !== EV_CONTRACT_SOURCE)
               .map((contract) => `
                 <tr>
                   <td><strong>${contract.numeroContrato}</strong></td>
@@ -18092,6 +18432,7 @@ async function handleEVSubmit(form, mode = "final") {
 
   const workIndex = state.works.findIndex((item) => item.id === work.id);
   const workSnapshot = clone(work);
+  const contractsSnapshot = clone(state.contracts || []);
   const historySnapshot = clone(state.history || []);
   const previousRevisionState = evRevisionComparableState(workSnapshot);
   const previousTotals = workTotals(work);
@@ -18194,7 +18535,11 @@ async function handleEVSubmit(form, mode = "final") {
   const nextRevisionState = evRevisionComparableState(work);
   const changedInEditor = evRevisionStateChanged(previousRevisionState, nextRevisionState);
   const pendingDemandChange = Boolean(completionDemand && demandHasPendingEVChangeForCompletion(completionDemand));
-  const hasEVChange = changedInEditor || pendingDemandChange;
+  const hasTechnicalEVChange = changedInEditor || pendingDemandChange;
+  const contractDraft = evContractDraftFromForm(form);
+  const contractChanged = canEditEVContractValues() && evContractDraftChanged(work, contractDraft);
+  if (contractChanged) applyEVContractDraft(work, contractDraft);
+  const hasEVChange = hasTechnicalEVChange || contractChanged;
 
   if (mode === "final" && !hasEVChange) {
     if (workIndex >= 0) state.works[workIndex] = workSnapshot;
@@ -18215,7 +18560,7 @@ async function handleEVSubmit(form, mode = "final") {
   const totals = workTotals(work);
   const totalValue = totals.orcado + totals.aditivado;
 
-  if (mode === "final") {
+  if (mode === "final" && hasTechnicalEVChange) {
     work.ev.versaoAtual = Number(work.ev.versaoAtual || 0) + 1;
     work.ev.versions = work.ev.versions || [];
     const revisionOrigin = completionDemand ? `Conclusão ${completionDemand.id}` : "Edição manual SLT 360";
@@ -18238,13 +18583,30 @@ async function handleEVSubmit(form, mode = "final") {
     });
   }
 
-  addHistory({
-    entidade: "ev",
-    entidadeId: work.ev.id || work.id,
-    campo: "salvamento",
-    valorAnterior: money(previousTotal),
-    valorNovo: money(totalValue),
-  });
+  if (hasTechnicalEVChange) {
+    addHistory({
+      entidade: "ev",
+      entidadeId: work.ev.id || work.id,
+      campo: "salvamento",
+      valorAnterior: money(previousTotal),
+      valorNovo: money(totalValue),
+    });
+  }
+  if (contractChanged) {
+    const previousContractTotal = contractsSnapshot
+      .filter((contract) => contract.obraId === work.id && contract.source === EV_CONTRACT_SOURCE)
+      .reduce((sum, contract) => sum + Number(contract.valor || 0), 0);
+    const nextContractTotal = state.contracts
+      .filter((contract) => contract.obraId === work.id && contract.source === EV_CONTRACT_SOURCE)
+      .reduce((sum, contract) => sum + Number(contract.valor || 0), 0);
+    addHistory({
+      entidade: "ev",
+      entidadeId: work.ev.id || work.id,
+      campo: "valores contratados de Suprimentos",
+      valorAnterior: money(previousContractTotal),
+      valorNovo: money(nextContractTotal),
+    });
+  }
   if (previousEVStatus !== nextEVStatus) {
     addHistory({
       entidade: "ev",
@@ -18266,12 +18628,13 @@ async function handleEVSubmit(form, mode = "final") {
       if (workIndex >= 0) state.works[currentIndex] = workSnapshot;
       else state.works.splice(currentIndex, 1);
     }
+    state.contracts = contractsSnapshot;
     state.history = historySnapshot;
     showFormError(error?.message || "O EV não foi confirmado pelo banco. Recarregue os dados antes de tentar novamente.", form);
     return;
   }
 
-  showToast("EV salvo no banco");
+  showToast(contractChanged && !hasTechnicalEVChange ? "Valores contratados salvos no banco" : "EV salvo no banco");
 
   if (mode === "final" && completionDemand) {
     pendingDemandCompletion = null;
@@ -22521,6 +22884,10 @@ document.addEventListener("input", (event) => {
   }
   if (event.target.matches("[data-ev-area-input], .ev-value-input")) {
     updateEVAreaPreview(event.target.closest("#evForm"));
+    return;
+  }
+  if (event.target.matches("[data-ev-contract-input]")) {
+    updateEVContractSummary(event.target.closest("#evForm"));
     return;
   }
   if (event.target.matches("[data-kpi-modal-search]")) {
