@@ -357,6 +357,33 @@ test('Aprovação de SICs shares Supabase state across signed-in users and rejec
  }finally{await context.close();}
 });
 
+
+test('INCC-M calculator includes all officially published 2026 months and compounds from the selected base',async({page})=>{
+ await backend(page);await login(page);
+ await page.getByRole('button',{name:'Abrir Obras'}).click();
+ await page.locator('[data-view="portfolio"]').filter({visible:true}).first().click();
+ const calculator=page.locator('#sltCalculator');
+ await expect(calculator).toBeVisible();
+ await expect(calculator.locator('footer')).toContainText('Última competência disponível: nov/2026');
+ const period=calculator.locator('[data-slt-incc-period]');
+ await expect(period.locator('option').last()).toHaveText('nov/2026');
+ await expect(period.locator('option[value="2026-12"]')).toHaveCount(0);
+ await calculator.locator('[data-slt-incc-value]').fill('100.000,00');
+ const cases=[
+  ['2026-08','1,0090','0,90%','100.902,68'],
+  ['2026-09','1,0065','0,65%','100.651,05'],
+  ['2026-10','1,0030','0,30%','100.300,00'],
+  ['2026-11','1,0000','0,00%','100.000,00'],
+  ['2023-12','1,2021','20,21%','120.209,19'],
+ ];
+ for(const [base,factor,variation,updated] of cases){
+  await period.selectOption(base);
+  await expect(calculator.locator('[data-slt-incc-results] article').first()).toContainText(factor+'×');
+  await expect(calculator.locator('[data-slt-incc-results] article').first()).toContainText('Variação de '+variation);
+  await expect(calculator.locator('[data-slt-incc-results] article.is-primary strong')).toContainText(updated);
+ }
+});
+
 test('refresh restores the last view only after the bank module is fully reloaded',async({page})=>{
  const b=await backend(page,'Admin',false,{moduleLoadDelay:300});await login(page);
  await page.getByRole('button',{name:'Abrir Obras'}).click();
