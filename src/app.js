@@ -1674,6 +1674,7 @@ function contratadoByDiscipline(workId, disciplineId) {
 }
 
 const EV_CONTRACT_SOURCE = "ev-contract-matrix";
+const EV_CONTRACT_STATUSES = ["A preencher", "Em contratação", "Contratado", "Não será contratado"];
 
 function canEditEVContractValues() {
   return activeRole() === "Admin" && globalThis.SLT_CLOUD.canWrite("works");
@@ -1735,29 +1736,95 @@ function legacyEVContractAmount(work, targetKey) {
 
 function evContractAmount(work, targetKey) {
   const matrixRecord = evContractMatrixRecord(work.id, targetKey);
-  if (matrixRecord) return Number(matrixRecord.valor || 0);
+  if (matrixRecord) return matrixRecord.amountInformed === false ? null : Number(matrixRecord.valor || 0);
   return legacyEVContractAmount(work, targetKey);
+}
+
+function normalizeEVContractStatus(value, amount = null) {
+  if (EV_CONTRACT_STATUSES.includes(value)) return value;
+  return amount === null ? "A preencher" : "Em contratação";
+}
+
+function evContractStatus(work, targetKey) {
+  const matrixRecord = evContractMatrixRecord(work.id, targetKey);
+  const amount = evContractAmount(work, targetKey);
+  return normalizeEVContractStatus(matrixRecord?.contractStatus, amount);
+}
+
+function evContractStatusOptions(selectedStatus) {
+  return EV_CONTRACT_STATUSES.map(
+    (status) => `<option value="${status}" ${status === selectedStatus ? "selected" : ""}>${status}</option>`
+  ).join("");
+}
+
+function evContractComparison(technicalValue, amount, status) {
+  if (status === "Não será contratado") {
+    return { kind: "not-contracted", difference: Number(technicalValue || 0), percentage: null, label: "Não será contratado" };
+  }
+  if (amount === null) {
+    return {
+      kind: "pending",
+      difference: Number(technicalValue || 0),
+      percentage: null,
+      label: status === "Em contratação" ? "Em contratação" : status === "Contratado" ? "Informe o valor" : "Aguardando preenchimento",
+    };
+  }
+  const technical = Number(technicalValue || 0);
+  const difference = technical - Number(amount || 0);
+  const percentage = Math.abs(technical) > 0.004 ? (Math.abs(difference) / Math.abs(technical)) * 100 : null;
+  const percentageText = percentage === null ? "" : ` · ${number(percentage, 1)}%`;
+  if (Math.abs(difference) <= 0.01) {
+    return { kind: "balanced", difference, percentage, label: "Valor compatível" };
+  }
+  if (difference > 0) {
+    return { kind: "saving", difference, percentage, label: `Economia ${money(difference)}${percentageText}` };
+  }
+  return { kind: "over", difference, percentage, label: `Acima do EV ${money(Math.abs(difference))}${percentageText}` };
 }
 
 function evContractInputMarkup(work, { targetKey, label, group, technicalValue, disabled = false }) {
   const amount = evContractAmount(work, targetKey);
+  const status = evContractStatus(work, targetKey);
   const editable = canEditEVContractValues() && !disabled;
+  const comparison = evContractComparison(technicalValue, amount, status);
   return `
-    <div class="ev-contract-cell" data-ev-contract-target="${escapeAttribute(targetKey)}" data-ev-contract-group="${escapeAttribute(group)}" data-ev-contract-technical="${Number(technicalValue || 0)}">
-      <input class="ev-contract-input" data-ev-contract-input data-contract-target="${escapeAttribute(targetKey)}" data-contract-label="${escapeAttribute(label)}" data-contract-group="${escapeAttribute(group)}" inputmode="decimal" value="${amount === null ? "" : currencyInputValue(amount)}" placeholder="A preencher" aria-label="Valor contratado de ${escapeAttribute(label)}" ${editable ? "" : "readonly"} />
-      <small data-ev-contract-difference>${amount === null ? "Aguardando Suprimentos" : `Saldo ${money(Number(technicalValue || 0) - amount)}`}</small>
+    <div class="ev-contract-cell" data-ev-contract-target="${escapeAttribute(targetKey)}" data-ev-contract-group="${escapeAttribute(group)}" data-ev-contract-technical="${Number(technicalValue || 0)}" data-contract-comparison="${comparison.kind}">
+      <input class="ev-contract-input" data-ev-contract-input data-contract-target="${escapeAttribute(targetKey)}" data-contract-label="${escapeAttribute(label)}" data-contract-group="${escapeAttribute(group)}" inputmode="decimal" value="${amount === null ? "" : currencyInputValue(amount)}" placeholder="A preencher" aria-label="Valor contratado de ${escapeAttribute(label)}" ${editable && status !== "Não será contratado" ? "" : "readonly"} />
+      <select class="ev-contract-status-select" data-ev-contract-status-input aria-label="Situação contratual de ${escapeAttribute(label)}" ${editable ? "" : "disabled"}>
+        ${evContractStatusOptions(status)}
+      </select>
+      <small data-ev-contract-difference>${comparison.label}</small>
     </div>
   `;
 }
 
 function evContractDraftFromForm(form) {
-  return [...(form?.querySelectorAll("[data-ev-contract-input]") || [])].map((input) => ({
-    targetKey: input.dataset.contractTarget,
-    label: input.dataset.contractLabel || input.dataset.contractTarget,
-    group: input.dataset.contractGroup || "OutrasCategorias",
-    informed: String(input.value || "").trim() !== "",
-    amount: parseCurrency(input.value),
-  }));
+  return [...(form?.querySelectorAll("[data-ev-contract-target]") || [])].map((cell) => {
+    const input = cell.querySelector("[data-ev-contract-input]");
+    const informed = String(input?.value || "").trim() !== "";
+    const rawStatus = cell.querySelector("[data-ev-contract-status-input]")?.value;
+    const status = normalizeEVContractStatus(rawStatus, informed ? parseCurrency(input.value) : null);
+    return {
+      targetKey: input?.dataset.contractTarget || "",
+      label: input?.dataset.contractLabel || input?.dataset.contractTarget || "Linha contratual",
+      group: input?.dataset.contractGroup || "OutrasCategorias",
+      informed: informed && status !== "Não será contratado",
+      amount: parseCurrency(input?.value),
+      status,
+    };
+  }).filter((item) => item.targetKey);
+}
+
+function validateEVContractDraft(draft, form) {
+  const invalid = draft.find(
+    (item) => item.status === "Contratado" && !item.informed
+  );
+  if (!invalid) return true;
+  showFormError(`Informe o valor contratado de “${invalid.label}” ou altere a situação contratual.`, form);
+  [...form.querySelectorAll("[data-ev-contract-input]")]
+    .find((input) => input.dataset.contractTarget === invalid.targetKey)
+    ?.focus();
+  return false;
 }
 
 function evContractDraftChanged(work, draft) {
@@ -1769,31 +1836,63 @@ function evContractDraftChanged(work, draft) {
       && !draftKeys.has(contract.targetKey)
   );
   return hasOrphan || draft.some((item) => {
-    const existing = evContractMatrixRecord(work.id, item.targetKey);
-    if (!item.informed) return Boolean(existing);
-    if (existing) return Math.abs(Number(existing.valor || 0) - item.amount) > 0.004;
-    const legacyAmount = legacyEVContractAmount(work, item.targetKey);
-    return legacyAmount === null || Math.abs(Number(legacyAmount) - item.amount) > 0.004;
+    const currentAmount = evContractAmount(work, item.targetKey);
+    const currentStatus = evContractStatus(work, item.targetKey);
+    const nextAmount = item.informed ? Number(item.amount || 0) : null;
+    const amountChanged = currentAmount === null || nextAmount === null
+      ? currentAmount !== nextAmount
+      : Math.abs(Number(currentAmount) - nextAmount) > 0.004;
+    return amountChanged || currentStatus !== item.status;
   });
 }
 
 function applyEVContractDraft(work, draft) {
   const targetKeys = new Set(draft.map((item) => item.targetKey));
+  const changes = [];
+  arrayOrFallback(state.contracts)
+    .filter(
+      (contract) => contract.obraId === work.id
+        && contract.source === EV_CONTRACT_SOURCE
+        && !targetKeys.has(contract.targetKey)
+    )
+    .forEach((contract) => {
+      changes.push({
+        targetKey: contract.targetKey,
+        label: contract.targetLabel || contract.targetKey,
+        previousAmount: contract.amountInformed === false ? null : Number(contract.valor || 0),
+        nextAmount: null,
+        previousStatus: normalizeEVContractStatus(contract.contractStatus, contract.amountInformed === false ? null : Number(contract.valor || 0)),
+        nextStatus: "A preencher",
+      });
+    });
   state.contracts = arrayOrFallback(state.contracts).filter(
     (contract) =>
       !(
         contract.obraId === work.id
         && contract.source === EV_CONTRACT_SOURCE
-        && (
-          !targetKeys.has(contract.targetKey)
-          || !draft.find((item) => item.targetKey === contract.targetKey)?.informed
-        )
+        && !targetKeys.has(contract.targetKey)
       )
   );
-  draft.filter((item) => item.informed).forEach((item) => {
+  draft.forEach((item) => {
     const existing = evContractMatrixRecord(work.id, item.targetKey);
-    const legacyAmount = existing ? null : legacyEVContractAmount(work, item.targetKey);
-    if (!existing && legacyAmount !== null && Math.abs(Number(legacyAmount) - item.amount) <= 0.004) return;
+    const previousAmount = evContractAmount(work, item.targetKey);
+    const previousStatus = evContractStatus(work, item.targetKey);
+    const legacyAmount = legacyEVContractAmount(work, item.targetKey);
+    const needsRecord = item.informed || item.status !== "A preencher" || legacyAmount !== null;
+    if (!needsRecord) {
+      if (existing) state.contracts = state.contracts.filter((contract) => contract !== existing);
+      if (previousAmount !== null || previousStatus !== "A preencher") {
+        changes.push({
+          targetKey: item.targetKey,
+          label: item.label,
+          previousAmount,
+          nextAmount: null,
+          previousStatus,
+          nextStatus: "A preencher",
+        });
+      }
+      return;
+    }
     const record = existing || {
       id: evContractRecordId(work.id, item.targetKey),
       obraId: work.id,
@@ -1804,13 +1903,32 @@ function applyEVContractDraft(work, draft) {
       source: EV_CONTRACT_SOURCE,
       targetKey: item.targetKey,
     };
-    record.valor = item.amount;
+    record.valor = item.informed ? item.amount : 0;
+    record.amountInformed = item.informed;
+    record.contractStatus = item.status;
     record.targetLabel = item.label;
     record.targetGroup = item.group;
     record.updatedAt = new Date().toISOString();
     record.updatedBy = currentUser()?.nome || currentUser()?.email || "Admin SLT360";
     if (!existing) state.contracts.push(record);
+    const nextAmount = item.informed ? Number(item.amount || 0) : null;
+    if (
+      previousStatus !== item.status
+      || (previousAmount === null || nextAmount === null
+        ? previousAmount !== nextAmount
+        : Math.abs(Number(previousAmount) - nextAmount) > 0.004)
+    ) {
+      changes.push({
+        targetKey: item.targetKey,
+        label: item.label,
+        previousAmount,
+        nextAmount,
+        previousStatus,
+        nextStatus: item.status,
+      });
+    }
   });
+  return changes;
 }
 
 function lineTotals(work, line) {
@@ -2589,7 +2707,7 @@ function addHistory({ entidade, entidadeId, campo, valorAnterior, valorNovo }) {
     campo,
     valorAnterior,
     valorNovo,
-    usuario: "Gestão ST",
+    usuario: currentUser()?.nome || currentUser()?.email || "Gestão ST",
     timestamp: new Date().toISOString(),
   });
 }
@@ -9337,14 +9455,21 @@ function evSicContractKey(rawItem) {
 
 function evContractSummaryMarkup(work, targets) {
   const amounts = targets
-    .map((target) => ({ ...target, amount: evContractAmount(work, target.targetKey) }))
+    .map((target) => {
+      const amount = evContractAmount(work, target.targetKey);
+      const status = evContractStatus(work, target.targetKey);
+      return {
+        ...target,
+        amount,
+        status,
+        comparison: evContractComparison(target.technicalValue, amount, status),
+      };
+    })
     .filter((target) => Math.abs(Number(target.technicalValue || 0)) > 0.004 || target.amount !== null);
   const totalTechnical = amounts.reduce((sum, target) => sum + Number(target.technicalValue || 0), 0);
   const totalContracted = amounts.reduce((sum, target) => sum + Number(target.amount ?? 0), 0);
-  const informed = amounts.filter((target) => target.amount !== null).length;
-  const overBudget = amounts.filter(
-    (target) => target.amount !== null && Number(target.amount) - Number(target.technicalValue || 0) > 0.004
-  ).length;
+  const resolved = amounts.filter((target) => ["Contratado", "Não será contratado"].includes(target.status)).length;
+  const overBudget = amounts.filter((target) => target.comparison.kind === "over").length;
   return `
     <section class="ev-contract-panel" data-ev-contract-summary>
       <div class="ev-contract-panel-heading">
@@ -9353,7 +9478,7 @@ function evContractSummaryMarkup(work, targets) {
           <h3>EV da Sala Técnica × valores contratados</h3>
           <p>A linha <strong>Obra</strong> é contratada pelo total do grupo. As demais categorias e cada SIC são controladas linha a linha. A taxa de risco não entra na contratação.</p>
         </div>
-        <span class="status-pill" data-status="${overBudget ? "Pendente" : amounts.length && informed === amounts.length ? "Completo" : "Incompleto"}" data-ev-contract-status>${overBudget ? `${overBudget} acima do EV` : !amounts.length ? "Aguardando linhas do EV" : informed === amounts.length ? "Contratação preenchida" : `${informed} de ${amounts.length} preenchidos`}</span>
+        <span class="status-pill" data-status="${overBudget ? "Pendente" : amounts.length && resolved === amounts.length ? "Completo" : "Incompleto"}" data-ev-contract-status>${overBudget ? `${overBudget} acima do EV` : !amounts.length ? "Aguardando linhas do EV" : resolved === amounts.length ? "Contratação definida" : `${resolved} de ${amounts.length} definidos`}</span>
       </div>
       <div class="ev-contract-kpis">
         <article class="mini-metric"><small>EV contratável</small><strong data-ev-contract-technical-total>${money(totalTechnical)}</strong></article>
@@ -9362,8 +9487,77 @@ function evContractSummaryMarkup(work, targets) {
         <article class="mini-metric ${overBudget ? "is-alert" : ""}" data-ev-contract-alert-card><small>Linhas acima do EV</small><strong data-ev-contract-alert-count>${overBudget}</strong></article>
       </div>
       ${canEditEVContractValues() ? "" : `<p class="ev-contract-readonly">Consulta disponível. Nesta etapa, somente administradores podem alterar os valores contratados.</p>`}
+      ${evContractHistoryMarkup(work)}
     </section>
   `;
+}
+
+function evContractHistoryMarkup(work) {
+  const entityIds = new Set([work?.id, work?.ev?.id].filter(Boolean).map(String));
+  const persistedEntries = arrayOrFallback(work?.evContractHistory).map((entry) => ({
+    ...entry,
+    entidade: "ev",
+    entidadeId: work?.ev?.id || work?.id,
+  }));
+  const legacyEntries = arrayOrFallback(state.history)
+    .filter((entry) =>
+      entityIds.has(String(entry.entidadeId || entry.entityId || ""))
+      && normalizeSearchText(entry.entidade || entry.entity) === "ev"
+      && normalizeSearchText(entry.campo || entry.action).includes("contrat")
+    );
+  const entries = [...persistedEntries, ...legacyEntries]
+    .sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0))
+    .slice(0, 12);
+  return `
+    <details class="ev-contract-history">
+      <summary>
+        <span>Histórico contratual</span>
+        <small>${entries.length ? `${entries.length} alteração${entries.length === 1 ? "" : "ões"} recente${entries.length === 1 ? "" : "s"}` : "Sem alterações"}</small>
+      </summary>
+      <div class="history-list">
+        ${entries.map(renderHistoryItem).join("") || `<div class="empty-state">Nenhuma alteração contratual registrada.</div>`}
+      </div>
+    </details>
+  `;
+}
+
+function appendEVContractHistory(work, changes) {
+  const entries = [];
+  const timestamp = new Date().toISOString();
+  const usuario = currentUser()?.nome || currentUser()?.email || "Admin SLT360";
+  changes.forEach((change, index) => {
+    const base = {
+      id: `EVCH-${Date.now()}-${index}`,
+      targetKey: change.targetKey,
+      linha: change.label,
+      usuario,
+      timestamp,
+    };
+    const amountChanged = change.previousAmount === null || change.nextAmount === null
+      ? change.previousAmount !== change.nextAmount
+      : Math.abs(Number(change.previousAmount) - Number(change.nextAmount)) > 0.004;
+    if (amountChanged) {
+      entries.push({
+        ...base,
+        id: `${base.id}-valor`,
+        campo: `valor contratado · ${change.label}`,
+        valorAnterior: change.previousAmount === null ? "A preencher" : money(change.previousAmount),
+        valorNovo: change.nextAmount === null ? "A preencher" : money(change.nextAmount),
+      });
+    }
+    if (change.previousStatus !== change.nextStatus) {
+      entries.push({
+        ...base,
+        id: `${base.id}-situacao`,
+        campo: `situação contratual · ${change.label}`,
+        valorAnterior: change.previousStatus,
+        valorNovo: change.nextStatus,
+      });
+    }
+  });
+  if (entries.length) {
+    work.evContractHistory = [...entries.reverse(), ...arrayOrFallback(work.evContractHistory)].slice(0, 200);
+  }
 }
 
 function renderEVStandardStructure(work, completionDemandId = "") {
@@ -9700,12 +9894,13 @@ function updateEVContractSummary(form, totals = evFormTotals(form)) {
   const groupContracted = { CustosDaObra: 0, OutrasCategorias: 0, Sics: 0 };
   let technicalTotal = 0;
   let contractedTotal = 0;
-  let informed = 0;
+  let resolved = 0;
   let targetCount = 0;
   let overBudget = 0;
 
   form.querySelectorAll("[data-ev-contract-target]").forEach((cell) => {
     const input = cell.querySelector("[data-ev-contract-input]");
+    const statusSelect = cell.querySelector("[data-ev-contract-status-input]");
     if (!input) return;
     const targetKey = input.dataset.contractTarget || "";
     const group = input.dataset.contractGroup || "OutrasCategorias";
@@ -9722,25 +9917,35 @@ function updateEVContractSummary(form, totals = evFormTotals(form)) {
         : Number(row.dataset.evStaticValue || 0);
     }
     cell.dataset.evContractTechnical = String(technicalValue);
-    input.readOnly = !canEditEVContractValues() || isNotApplicable;
+    const statusValue = normalizeEVContractStatus(
+      statusSelect?.value,
+      String(input.value || "").trim() === "" ? null : parseCurrency(input.value)
+    );
+    if (statusSelect) {
+      statusSelect.value = statusValue;
+      statusSelect.disabled = !canEditEVContractValues() || isNotApplicable;
+    }
+    input.readOnly = !canEditEVContractValues() || isNotApplicable || statusValue === "Não será contratado";
     input.classList.toggle("is-disabled", isNotApplicable);
 
     const hasAmount = String(input.value || "").trim() !== "";
-    const amount = hasAmount ? parseCurrency(input.value) : 0;
+    const amount = hasAmount && statusValue !== "Não será contratado" ? parseCurrency(input.value) : null;
     if (isNotApplicable || (!hasAmount && Math.abs(technicalValue) <= 0.004)) return;
     targetCount += 1;
     technicalTotal += technicalValue;
-    if (hasAmount) {
-      informed += 1;
+    if (["Contratado", "Não será contratado"].includes(statusValue)) resolved += 1;
+    if (amount !== null) {
       contractedTotal += amount;
       groupContracted[group] = (groupContracted[group] || 0) + amount;
-      if (amount - technicalValue > 0.004) overBudget += 1;
     }
+    const comparison = evContractComparison(technicalValue, amount, statusValue);
+    cell.dataset.contractComparison = comparison.kind;
+    if (comparison.kind === "over") overBudget += 1;
     const difference = cell.querySelector("[data-ev-contract-difference]");
     if (difference) {
-      difference.textContent = hasAmount ? `Saldo ${money(technicalValue - amount)}` : "Aguardando Suprimentos";
-      difference.classList.toggle("is-over", hasAmount && amount - technicalValue > 0.004);
-      difference.classList.toggle("is-balanced", hasAmount && Math.abs(technicalValue - amount) <= 0.004);
+      difference.textContent = comparison.label;
+      difference.classList.toggle("is-over", comparison.kind === "over");
+      difference.classList.toggle("is-balanced", comparison.kind === "balanced");
     }
   });
 
@@ -9768,10 +9973,10 @@ function updateEVContractSummary(form, totals = evFormTotals(form)) {
       ? `${overBudget} acima do EV`
       : !targetCount
         ? "Aguardando linhas do EV"
-        : informed === targetCount
-        ? "Contratação preenchida"
-        : `${informed} de ${targetCount} preenchidos`;
-    status.dataset.status = overBudget ? "Pendente" : targetCount && informed === targetCount ? "Completo" : "Incompleto";
+        : resolved === targetCount
+        ? "Contratação definida"
+        : `${resolved} de ${targetCount} definidos`;
+    status.dataset.status = overBudget ? "Pendente" : targetCount && resolved === targetCount ? "Completo" : "Incompleto";
   }
 }
 
@@ -18500,6 +18705,8 @@ async function handleEVSubmit(form, mode = "final") {
   const workSnapshot = clone(work);
   const contractsSnapshot = clone(state.contracts || []);
   const historySnapshot = clone(state.history || []);
+  const contractDraft = evContractDraftFromForm(form);
+  if (canEditEVContractValues() && !validateEVContractDraft(contractDraft, form)) return;
   const previousRevisionState = evRevisionComparableState(workSnapshot);
   const previousTotals = workTotals(work);
   const previousTotal = previousTotals.orcado + previousTotals.aditivado;
@@ -18602,9 +18809,8 @@ async function handleEVSubmit(form, mode = "final") {
   const changedInEditor = evRevisionStateChanged(previousRevisionState, nextRevisionState);
   const pendingDemandChange = Boolean(completionDemand && demandHasPendingEVChangeForCompletion(completionDemand));
   const hasTechnicalEVChange = changedInEditor || pendingDemandChange;
-  const contractDraft = evContractDraftFromForm(form);
   const contractChanged = canEditEVContractValues() && evContractDraftChanged(work, contractDraft);
-  if (contractChanged) applyEVContractDraft(work, contractDraft);
+  const contractChanges = contractChanged ? applyEVContractDraft(work, contractDraft) : [];
   const hasEVChange = hasTechnicalEVChange || contractChanged;
 
   if (mode === "final" && !hasEVChange) {
@@ -18659,19 +18865,7 @@ async function handleEVSubmit(form, mode = "final") {
     });
   }
   if (contractChanged) {
-    const previousContractTotal = contractsSnapshot
-      .filter((contract) => contract.obraId === work.id && contract.source === EV_CONTRACT_SOURCE)
-      .reduce((sum, contract) => sum + Number(contract.valor || 0), 0);
-    const nextContractTotal = state.contracts
-      .filter((contract) => contract.obraId === work.id && contract.source === EV_CONTRACT_SOURCE)
-      .reduce((sum, contract) => sum + Number(contract.valor || 0), 0);
-    addHistory({
-      entidade: "ev",
-      entidadeId: work.ev.id || work.id,
-      campo: "valores contratados de Suprimentos",
-      valorAnterior: money(previousContractTotal),
-      valorNovo: money(nextContractTotal),
-    });
+    appendEVContractHistory(work, contractChanges);
   }
   if (previousEVStatus !== nextEVStatus) {
     addHistory({
@@ -22465,6 +22659,18 @@ function isTextEditingTarget(target) {
 }
 
 document.addEventListener("change", async (event) => {
+  if (event.target.matches("[data-ev-contract-status-input]")) {
+    const form = event.target.closest("#evForm");
+    const cell = event.target.closest("[data-ev-contract-target]");
+    const input = cell?.querySelector("[data-ev-contract-input]");
+    const status = event.target.value;
+    if (input && ["A preencher", "Não será contratado"].includes(status)) input.value = "";
+    updateEVContractSummary(form);
+    if (input && status === "Contratado" && !String(input.value || "").trim()) {
+      input.focus();
+    }
+    return;
+  }
   if (event.target.matches('.sprint-picker input[name="sprintId"]')) {
     refreshSprintPicker(event.target.closest("form"));
     return;
@@ -22957,6 +23163,15 @@ document.addEventListener("input", (event) => {
     return;
   }
   if (event.target.matches("[data-ev-contract-input]")) {
+    const cell = event.target.closest("[data-ev-contract-target]");
+    const statusSelect = cell?.querySelector("[data-ev-contract-status-input]");
+    if (
+      statusSelect
+      && String(event.target.value || "").trim()
+      && ["A preencher", "Não será contratado"].includes(statusSelect.value)
+    ) {
+      statusSelect.value = "Em contratação";
+    }
     updateEVContractSummary(event.target.closest("#evForm"));
     return;
   }
