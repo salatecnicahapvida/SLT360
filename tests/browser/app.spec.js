@@ -2522,7 +2522,7 @@ test('EV contract matrix groups Obras, contracts other lines and SICs individual
  const worksHeader=worksGroup.locator('[data-ev-group-header="CustosDaObra"]');
  const worksContractInput=worksHeader.locator('[data-ev-contract-input]');
  await expect(worksContractInput).toHaveAttribute('placeholder','A preencher');
- await expect(worksHeader).not.toContainText('Contratado');
+ await expect(worksHeader.locator('[data-ev-contract-status-input]')).toHaveValue('A preencher');
  const contractColumn=await form.locator('thead th').nth(3).boundingBox();
  const worksContractCell=await worksHeader.locator('td').nth(2).boundingBox();
  const worksInputBox=await worksContractInput.boundingBox();
@@ -2543,6 +2543,12 @@ test('EV contract matrix groups Obras, contracts other lines and SICs individual
  await form.locator('[data-contract-target="works"]').fill('90,00');
  await form.locator('[data-contract-target="line:projetos-tecnicos"]').fill('45,00');
  await form.locator('[data-contract-target="sic:sic-contract-1"]').fill('18,00');
+ await expect(form.locator('[data-ev-contract-target="works"] [data-ev-contract-status-input]')).toHaveValue('Em contratação');
+ await form.locator('[data-ev-contract-target="works"] [data-ev-contract-status-input]').selectOption('Contratado');
+ await form.locator('[data-ev-contract-target="line:projetos-tecnicos"] [data-ev-contract-status-input]').selectOption('Contratado');
+ await form.locator('[data-ev-contract-target="sic:sic-contract-1"] [data-ev-contract-status-input]').selectOption('Contratado');
+ await expect(form.locator('[data-ev-contract-target="works"] [data-ev-contract-difference]')).toContainText('Economia R$ 60,00 · 40,0%');
+ await expect(form.locator('[data-ev-contract-target="line:projetos-tecnicos"] [data-ev-contract-difference]')).toContainText('Acima do EV R$ 5,00 · 12,5%');
  await expect(form.locator('[data-ev-contract-total]')).toHaveText('R$ 153,00');
  await expect(form.locator('[data-ev-contract-open-balance]')).toHaveText('R$ 57,00');
  await expect(form.locator('[data-ev-contract-alert-count]')).toHaveText('1');
@@ -2557,6 +2563,10 @@ test('EV contract matrix groups Obras, contracts other lines and SICs individual
   ['sic:sic-contract-1',18],
   ['works',90],
  ]);
+ expect(contracts.every(change=>change.document.contractStatus==='Contratado'&&change.document.amountInformed===true)).toBe(true);
+ const contractHistory=changes.filter(change=>change.entity==='core_history'&&String(change.document?.campo||'').includes('contrat'));
+ expect(contractHistory.some(change=>change.document.campo==='valor contratado · Obra'&&change.document.usuario==='Usuário teste')).toBe(true);
+ expect(contractHistory.some(change=>change.document.campo==='situação contratual · Obra'&&change.document.valorNovo==='Contratado')).toBe(true);
  expect(changes.some(change=>change.entity==='budget_estimate_versions')).toBe(false);
 
  await page.reload({waitUntil:'domcontentloaded'});
@@ -2565,6 +2575,36 @@ test('EV contract matrix groups Obras, contracts other lines and SICs individual
  await expect(page.locator('#evForm [data-contract-target="works"]')).toHaveValue('90,00');
  await expect(page.locator('#evForm [data-contract-target="line:projetos-tecnicos"]')).toHaveValue('45,00');
  await expect(page.locator('#evForm [data-contract-target="sic:sic-contract-1"]')).toHaveValue('18,00');
+ await expect(page.locator('#evForm [data-ev-contract-target="works"] [data-ev-contract-status-input]')).toHaveValue('Contratado');
+ await page.locator('#evForm .ev-contract-history summary').click();
+ await expect(page.locator('#evForm .ev-contract-history')).toContainText('valor contratado · Obra');
+ expect(b.errors).toEqual([]);
+});
+
+test('EV contract status can resolve a line that will not be contracted without creating a value',async({page})=>{
+ const work=structuredClone(payload.state.works[0]);
+ work.id='contract-no-value-work';
+ work.nome='Obra sem contratação';
+ work.codigoOriginal='NO-CONTRACT';
+ work.chaveUnica='NO-CONTRACT';
+ work.ev={...work.ev,id:'contract-no-value-ev',lines:[{disciplinaId:'projetos-tecnicos',valorOrcado:75,status:'Orçado'}]};
+ const b=await backend(page,'Admin',false,{workRecords:[work],demandRecords:[],evRecords:[]});await login(page);
+ await page.getByRole('button',{name:'Abrir Obras'}).click();
+ await page.locator('[data-view="portfolio"]').filter({visible:true}).first().click();
+ await page.locator('.portfolio-works-table tbody tr').filter({hasText:'Obra sem contratação'}).getByRole('button',{name:'Abrir EV',exact:true}).click();
+ const form=page.locator('#evForm');
+ const cell=form.locator('[data-ev-contract-target="line:projetos-tecnicos"]');
+ await cell.locator('[data-ev-contract-status-input]').selectOption('Não será contratado');
+ await expect(cell.locator('[data-ev-contract-input]')).toHaveValue('');
+ await expect(cell.locator('[data-ev-contract-input]')).toHaveAttribute('readonly','');
+ await expect(cell.locator('[data-ev-contract-difference]')).toHaveText('Não será contratado');
+ await expect(form.locator('[data-ev-contract-status]')).toHaveText('Contratação definida');
+ await form.getByRole('button',{name:'Salvar EV',exact:true}).click();
+ await expect(page.locator('#toast')).toHaveText('Valores contratados salvos no banco');
+ const changes=b.requests.flatMap(request=>request.changes);
+ const contract=changes.find(change=>change.entity==='budget_contracts'&&change.document?.targetKey==='line:projetos-tecnicos');
+ expect(contract.document).toMatchObject({contractStatus:'Não será contratado',amountInformed:false,valor:0});
+ expect(changes.some(change=>change.entity==='core_history'&&change.document?.campo==='situação contratual · Projetos Técnicos')).toBe(true);
  expect(b.errors).toEqual([]);
 });
 
@@ -2579,6 +2619,9 @@ test('EV contract values are read-only outside the Admin profile during the layo
  const inputs=form.locator('[data-ev-contract-input]');
  const count=await inputs.count();
  for(let index=0;index<count;index+=1)await expect(inputs.nth(index)).toHaveAttribute('readonly','');
+ const statuses=form.locator('[data-ev-contract-status-input]');
+ const statusCount=await statuses.count();
+ for(let index=0;index<statusCount;index+=1)await expect(statuses.nth(index)).toBeDisabled();
  expect(b.errors).toEqual([]);
 });
 test('historical EV opened from Portfolio persists after save and reload',async({page})=>{
