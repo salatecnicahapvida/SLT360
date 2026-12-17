@@ -2564,9 +2564,10 @@ test('EV contract matrix groups Obras, contracts other lines and SICs individual
   ['works',90],
  ]);
  expect(contracts.every(change=>change.document.contractStatus==='Contratado'&&change.document.amountInformed===true)).toBe(true);
- const contractHistory=changes.filter(change=>change.entity==='core_history'&&String(change.document?.campo||'').includes('contrat'));
- expect(contractHistory.some(change=>change.document.campo==='valor contratado · Obra'&&change.document.usuario==='Usuário teste')).toBe(true);
- expect(contractHistory.some(change=>change.document.campo==='situação contratual · Obra'&&change.document.valorNovo==='Contratado')).toBe(true);
+ const workChange=changes.find(change=>change.entity==='projects_works'&&change.key==='contract-matrix-work');
+ const contractHistory=workChange.document.evContractHistory;
+ expect(contractHistory.some(entry=>entry.campo==='valor contratado · Obra'&&entry.usuario==='Usuário teste')).toBe(true);
+ expect(contractHistory.some(entry=>entry.campo==='situação contratual · Obra'&&entry.valorNovo==='Contratado')).toBe(true);
  expect(changes.some(change=>change.entity==='budget_estimate_versions')).toBe(false);
 
  await page.reload({waitUntil:'domcontentloaded'});
@@ -2604,7 +2605,8 @@ test('EV contract status can resolve a line that will not be contracted without 
  const changes=b.requests.flatMap(request=>request.changes);
  const contract=changes.find(change=>change.entity==='budget_contracts'&&change.document?.targetKey==='line:projetos-tecnicos');
  expect(contract.document).toMatchObject({contractStatus:'Não será contratado',amountInformed:false,valor:0});
- expect(changes.some(change=>change.entity==='core_history'&&change.document?.campo==='situação contratual · Projetos Técnicos')).toBe(true);
+ const workChange=changes.find(change=>change.entity==='projects_works'&&change.key==='contract-no-value-work');
+ expect(workChange.document.evContractHistory.some(entry=>entry.campo==='situação contratual · Projetos Técnicos')).toBe(true);
  expect(b.errors).toEqual([]);
 });
 

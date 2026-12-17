@@ -9494,12 +9494,18 @@ function evContractSummaryMarkup(work, targets) {
 
 function evContractHistoryMarkup(work) {
   const entityIds = new Set([work?.id, work?.ev?.id].filter(Boolean).map(String));
-  const entries = arrayOrFallback(state.history)
+  const persistedEntries = arrayOrFallback(work?.evContractHistory).map((entry) => ({
+    ...entry,
+    entidade: "ev",
+    entidadeId: work?.ev?.id || work?.id,
+  }));
+  const legacyEntries = arrayOrFallback(state.history)
     .filter((entry) =>
       entityIds.has(String(entry.entidadeId || entry.entityId || ""))
       && normalizeSearchText(entry.entidade || entry.entity) === "ev"
       && normalizeSearchText(entry.campo || entry.action).includes("contrat")
-    )
+    );
+  const entries = [...persistedEntries, ...legacyEntries]
     .sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0))
     .slice(0, 12);
   return `
@@ -9513,6 +9519,45 @@ function evContractHistoryMarkup(work) {
       </div>
     </details>
   `;
+}
+
+function appendEVContractHistory(work, changes) {
+  const entries = [];
+  const timestamp = new Date().toISOString();
+  const usuario = currentUser()?.nome || currentUser()?.email || "Admin SLT360";
+  changes.forEach((change, index) => {
+    const base = {
+      id: `EVCH-${Date.now()}-${index}`,
+      targetKey: change.targetKey,
+      linha: change.label,
+      usuario,
+      timestamp,
+    };
+    const amountChanged = change.previousAmount === null || change.nextAmount === null
+      ? change.previousAmount !== change.nextAmount
+      : Math.abs(Number(change.previousAmount) - Number(change.nextAmount)) > 0.004;
+    if (amountChanged) {
+      entries.push({
+        ...base,
+        id: `${base.id}-valor`,
+        campo: `valor contratado · ${change.label}`,
+        valorAnterior: change.previousAmount === null ? "A preencher" : money(change.previousAmount),
+        valorNovo: change.nextAmount === null ? "A preencher" : money(change.nextAmount),
+      });
+    }
+    if (change.previousStatus !== change.nextStatus) {
+      entries.push({
+        ...base,
+        id: `${base.id}-situacao`,
+        campo: `situação contratual · ${change.label}`,
+        valorAnterior: change.previousStatus,
+        valorNovo: change.nextStatus,
+      });
+    }
+  });
+  if (entries.length) {
+    work.evContractHistory = [...entries.reverse(), ...arrayOrFallback(work.evContractHistory)].slice(0, 200);
+  }
 }
 
 function renderEVStandardStructure(work, completionDemandId = "") {
@@ -18820,29 +18865,7 @@ async function handleEVSubmit(form, mode = "final") {
     });
   }
   if (contractChanged) {
-    contractChanges.forEach((change) => {
-      const amountChanged = change.previousAmount === null || change.nextAmount === null
-        ? change.previousAmount !== change.nextAmount
-        : Math.abs(Number(change.previousAmount) - Number(change.nextAmount)) > 0.004;
-      if (amountChanged) {
-        addHistory({
-          entidade: "ev",
-          entidadeId: work.ev.id || work.id,
-          campo: `valor contratado · ${change.label}`,
-          valorAnterior: change.previousAmount === null ? "A preencher" : money(change.previousAmount),
-          valorNovo: change.nextAmount === null ? "A preencher" : money(change.nextAmount),
-        });
-      }
-      if (change.previousStatus !== change.nextStatus) {
-        addHistory({
-          entidade: "ev",
-          entidadeId: work.ev.id || work.id,
-          campo: `situação contratual · ${change.label}`,
-          valorAnterior: change.previousStatus,
-          valorNovo: change.nextStatus,
-        });
-      }
-    });
+    appendEVContractHistory(work, contractChanges);
   }
   if (previousEVStatus !== nextEVStatus) {
     addHistory({
