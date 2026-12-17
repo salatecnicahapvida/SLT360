@@ -1759,14 +1759,14 @@ function evContractStatusOptions(selectedStatus) {
 
 function evContractComparison(technicalValue, amount, status) {
   if (status === "Não será contratado") {
-    return { kind: "not-contracted", difference: Number(technicalValue || 0), percentage: null, label: "Não será contratado" };
+    return { kind: "not-contracted", difference: Number(technicalValue || 0), percentage: null, label: "" };
   }
   if (amount === null) {
     return {
       kind: "pending",
       difference: Number(technicalValue || 0),
       percentage: null,
-      label: status === "Em contratação" ? "Em contratação" : status === "Contratado" ? "Informe o valor" : "Aguardando preenchimento",
+      label: status === "Contratado" ? "Informe o valor" : "",
     };
   }
   const technical = Number(technicalValue || 0);
@@ -1789,11 +1789,11 @@ function evContractInputMarkup(work, { targetKey, label, group, technicalValue, 
   const comparison = evContractComparison(technicalValue, amount, status);
   return `
     <div class="ev-contract-cell" data-ev-contract-target="${escapeAttribute(targetKey)}" data-ev-contract-group="${escapeAttribute(group)}" data-ev-contract-technical="${Number(technicalValue || 0)}" data-contract-comparison="${comparison.kind}">
-      <input class="ev-contract-input" data-ev-contract-input data-contract-target="${escapeAttribute(targetKey)}" data-contract-label="${escapeAttribute(label)}" data-contract-group="${escapeAttribute(group)}" inputmode="decimal" value="${amount === null ? "" : currencyInputValue(amount)}" placeholder="A preencher" aria-label="Valor contratado de ${escapeAttribute(label)}" ${editable && status !== "Não será contratado" ? "" : "readonly"} />
+      <input class="ev-contract-input" data-ev-contract-input data-contract-target="${escapeAttribute(targetKey)}" data-contract-label="${escapeAttribute(label)}" data-contract-group="${escapeAttribute(group)}" inputmode="decimal" value="${amount === null ? "" : currencyInputValue(amount)}" placeholder="R$ 0,00" aria-label="Valor contratado de ${escapeAttribute(label)}" ${editable && status !== "Não será contratado" ? "" : "readonly"} />
       <select class="ev-contract-status-select" data-ev-contract-status-input aria-label="Situação contratual de ${escapeAttribute(label)}" ${editable ? "" : "disabled"}>
         ${evContractStatusOptions(status)}
       </select>
-      <small data-ev-contract-difference>${comparison.label}</small>
+      <small data-ev-contract-difference ${comparison.label ? "" : "hidden"}>${comparison.label}</small>
     </div>
   `;
 }
@@ -9944,6 +9944,7 @@ function updateEVContractSummary(form, totals = evFormTotals(form)) {
     const difference = cell.querySelector("[data-ev-contract-difference]");
     if (difference) {
       difference.textContent = comparison.label;
+      difference.hidden = !comparison.label;
       difference.classList.toggle("is-over", comparison.kind === "over");
       difference.classList.toggle("is-balanced", comparison.kind === "balanced");
     }
