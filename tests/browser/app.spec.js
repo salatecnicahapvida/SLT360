@@ -2521,8 +2521,9 @@ test('EV contract matrix groups Obras, contracts other lines and SICs individual
  await expect(worksGroup.locator('[data-ev-contract-input]')).toHaveCount(1);
  const worksHeader=worksGroup.locator('[data-ev-group-header="CustosDaObra"]');
  const worksContractInput=worksHeader.locator('[data-ev-contract-input]');
- await expect(worksContractInput).toHaveAttribute('placeholder','A preencher');
+ await expect(worksContractInput).toHaveAttribute('placeholder','R$ 0,00');
  await expect(worksHeader.locator('[data-ev-contract-status-input]')).toHaveValue('A preencher');
+ await expect(worksHeader.locator('[data-ev-contract-difference]')).toBeHidden();
  const contractColumn=await form.locator('thead th').nth(3).boundingBox();
  const worksContractCell=await worksHeader.locator('td').nth(2).boundingBox();
  const worksInputBox=await worksContractInput.boundingBox();
@@ -2598,7 +2599,7 @@ test('EV contract status can resolve a line that will not be contracted without 
  await cell.locator('[data-ev-contract-status-input]').selectOption('Não será contratado');
  await expect(cell.locator('[data-ev-contract-input]')).toHaveValue('');
  await expect(cell.locator('[data-ev-contract-input]')).toHaveAttribute('readonly','');
- await expect(cell.locator('[data-ev-contract-difference]')).toHaveText('Não será contratado');
+ await expect(cell.locator('[data-ev-contract-difference]')).toBeHidden();
  await expect(form.locator('[data-ev-contract-status]')).toHaveText('Contratação definida');
  await form.getByRole('button',{name:'Salvar EV',exact:true}).click();
  await expect(page.locator('#toast')).toHaveText('Valores contratados salvos no banco');
